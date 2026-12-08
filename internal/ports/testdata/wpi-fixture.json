@@ -1,0 +1,58 @@
+{
+ "ports": [
+  {
+   "portNumber": 51190,
+   "portName": "Belawan",
+   "unloCode": "ID BLW",
+   "countryCode": "Indonesia",
+   "ycoord": 3.7833,
+   "xcoord": 98.6833,
+   "harborSize": "M",
+   "chDepth": "10.1",
+   "tugsAssist": "Y",
+   "dodWaterBody": "Malacca Strait"
+  },
+  {
+   "portNumber": 51700,
+   "portName": "Ambon",
+   "countryCode": "Indonesia",
+   "ycoord": -3.69,
+   "xcoord": 128.18,
+   "harborSize": "S",
+   "shelter": "G",
+   "anDepth": 0
+  },
+  {
+   "portNumber": 51720,
+   "portName": "Bitung",
+   "alternateName": null,
+   "countryCode": "Indonesia",
+   "ycoord": "1.44",
+   "xcoord": "125.19",
+   "pilotageCompulsory": "Y"
+  },
+  {
+   "portNumber": 51800,
+   "portName": "Banjarmasin",
+   "unloCode": "IDBDJ",
+   "ycoord": -3.31,
+   "xcoord": 114.56,
+   "harborSize": "M"
+  },
+  {
+   "portNumber": 99999,
+   "portName": "Pasir Gudang",
+   "countryCode": "Malaysia",
+   "ycoord": 1.45,
+   "xcoord": 103.9
+  },
+  {
+   "portNumber": 51900,
+   "portName": "Tual",
+   "countryCode": "",
+   "ycoord": -5.63,
+   "xcoord": 132.74,
+   "emptyField": "  "
+  }
+ ]
+}

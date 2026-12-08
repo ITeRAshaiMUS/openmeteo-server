@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<alert xmlns="urn:oasis:names:tc:emergency:cap:1.2">
+  <identifier>2.49.0.1.360.0.2026.12.03.001</identifier>
+  <sender>bmkg@example.go.id</sender>
+  <sent>2026-12-03T10:00:00+07:00</sent>
+  <status>Actual</status>
+  <msgType>Update</msgType>
+  <scope>Public</scope>
+  <references>bmkg@example.go.id,old-1,2026-12-03T08:00:00+07:00 bmkg@example.go.id,old-2,2026-12-03T09:00:00+07:00</references>
+  <info>
+    <language>id</language>
+    <category>Met</category>
+    <event>Hujan Lebat</event>
+    <urgency>Immediate</urgency>
+    <severity>Severe</severity>
+    <certainty>Likely</certainty>
+    <headline>Peringatan dini</headline>
+  </info>
+  <info>
+    <language>en-US</language>
+    <category>Met</category>
+    <category>Safety</category>
+    <event>Heavy Rain</event>
+    <urgency>Immediate</urgency>
+    <severity>Severe</severity>
+    <certainty>Likely</certainty>
+    <onset>2026-12-03T10:00:00+07:00</onset>
+    <expires>2026-12-03T13:00:00+07:00</expires>
+    <senderName>BMKG</senderName>
+    <headline>Early warning</headline>
+    <description>Heavy rain with lightning.</description>
+    <instruction>Stay indoors.</instruction>
+    <web>https://example.go.id/</web>
+    <parameter><valueName>eventtype</valueName><value>RA</value></parameter>
+    <parameter><valueName>empty</valueName><value></value></parameter>
+    <area>
+      <areaDesc>Jakarta</areaDesc>
+      <polygon>-6.1,106.7 -6.1,106.9 -6.3,106.9 -6.3,106.7</polygon>
+      <geocode><valueName>ADM</valueName><value>31</value></geocode>
+    </area>
+    <area>
+      <areaDesc>Bogor</areaDesc>
+      <circle>-6.6,106.8 10</circle>
+    </area>
+    <area>
+      <areaDesc>Jakarta</areaDesc>
+    </area>
+  </info>
+</alert>

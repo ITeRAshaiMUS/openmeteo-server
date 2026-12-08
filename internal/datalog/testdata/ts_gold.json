@@ -1,0 +1,280 @@
+{
+ "readings": [
+  [
+   "gps",
+   "{\"id\": 5, \"speed\": 10.5, \"heading\": 270, \"latitude\": -6.1, \"longitude\": 106.8, \"polyline\": \"x\", \"assetId\": \"a\", \"altitude\": null, \"extra\": 3}"
+  ],
+  [
+   "rpm",
+   "{\"port\": {\"rpm\": 700, \"runningTime\": 60, \"deviceId\": \"d\", \"stats\": {\"max\": 1}}, \"starboard\": {\"rpm\": 710, \"totalRpm\": 5}, \"totalRpm\": 9, \"2\": {\"rpm\": 1}, \"10\": {\"rpm\": 2}}"
+  ],
+  [
+   "ae",
+   "{\"ae1\": {\"voltage\": 230, \"ampere\": 10, \"fuelConsumption\": 2.5}, \"ae10\": {\"voltage\": 231}, \"ae2\": {\"voltage\": 229, \"totalRunningTime\": 100}, \"totalFuelConsumption\": 50}"
+  ],
+  [
+   "flowmeter",
+   "{\"meter2\": {\"density\": 0.8, \"volumeFlowrate\": 1.2}, \"meter10\": {\"temperature\": 40}, \"meter1\": {\"massFlowrate\": 3, \"totalFuelCons\": 9}}"
+  ],
+  [
+   "operation_mode",
+   "{\"mode\": \"sailing\", \"flag\": true, \"nothing\": null, \"arr\": [1,2], \"nested\": {\"a_b\": 1, \"camelCaseKey\": \"x\", \"updatedAt\": \"t\"}, \"createdAt\": \"z\"}"
+  ],
+  [
+   "bunker",
+   "{\"Tank1\": {\"levelPct\": 50}, \"tank_2\": {\"volumeM3\": 10}, \"B\": 1, \"a\": 2}"
+  ]
+ ],
+ "flats": [
+  [
+   "gps",
+   {
+    "speed": 10.5,
+    "heading": 270,
+    "latitude": -6.1,
+    "longitude": 106.8,
+    "altitude": null
+   }
+  ],
+  [
+   "rpm",
+   {
+    "2.rpm": 1,
+    "10.rpm": 2,
+    "port.rpm": 700,
+    "port.runningTime": 60,
+    "starboard.rpm": 710,
+    "starboard.totalRpm": 5,
+    "totalRpm": 9
+   }
+  ],
+  [
+   "ae",
+   {
+    "ae1.voltage": 230,
+    "ae1.ampere": 10,
+    "ae1.fuelConsumption": 2.5,
+    "ae10.voltage": 231,
+    "ae2.voltage": 229,
+    "ae2.totalRunningTime": 100,
+    "totalFuelConsumption": 50
+   }
+  ],
+  [
+   "flowmeter",
+   {
+    "meter2.density": 0.8,
+    "meter2.volumeFlowrate": 1.2,
+    "meter10.temperature": 40,
+    "meter1.massFlowrate": 3,
+    "meter1.totalFuelCons": 9
+   }
+  ],
+  [
+   "operation_mode",
+   {
+    "mode": "sailing",
+    "flag": true,
+    "nested.a_b": 1,
+    "nested.camelCaseKey": "x"
+   }
+  ],
+  [
+   "bunker",
+   {
+    "Tank1.levelPct": 50,
+    "tank_2.volumeM3": 10,
+    "B": 1,
+    "a": 2
+   }
+  ]
+ ],
+ "cols": {
+  "gps": [
+   {
+    "key": "latitude",
+    "label": "Latitude"
+   },
+   {
+    "key": "longitude",
+    "label": "Longitude"
+   },
+   {
+    "key": "speed",
+    "label": "Speed",
+    "unit": "kn"
+   },
+   {
+    "key": "heading",
+    "label": "Heading",
+    "unit": "°"
+   },
+   {
+    "key": "altitude",
+    "label": "Altitude",
+    "unit": "m"
+   }
+  ],
+  "rpm": [
+   {
+    "key": "2.rpm",
+    "label": "2 · rpm",
+    "unit": "rpm"
+   },
+   {
+    "key": "10.rpm",
+    "label": "10 · rpm",
+    "unit": "rpm"
+   },
+   {
+    "key": "port.rpm",
+    "label": "Port · rpm",
+    "unit": "rpm"
+   },
+   {
+    "key": "port.runningTime",
+    "label": "Port · running time",
+    "unit": "s"
+   },
+   {
+    "key": "starboard.rpm",
+    "label": "Starboard · rpm",
+    "unit": "rpm"
+   },
+   {
+    "key": "starboard.totalRpm",
+    "label": "Starboard · total rpm",
+    "unit": "rpm"
+   },
+   {
+    "key": "totalRpm",
+    "label": "Total rpm",
+    "unit": "rpm"
+   }
+  ],
+  "ae": [
+   {
+    "key": "ae1.fuelConsumption",
+    "label": "AE1 · fuel consumption"
+   },
+   {
+    "key": "ae1.voltage",
+    "label": "AE1 · voltage",
+    "unit": "V"
+   },
+   {
+    "key": "ae1.ampere",
+    "label": "AE1 · ampere",
+    "unit": "A"
+   },
+   {
+    "key": "ae2.voltage",
+    "label": "AE2 · voltage",
+    "unit": "V"
+   },
+   {
+    "key": "ae2.totalRunningTime",
+    "label": "AE2 · total running time",
+    "unit": "s"
+   },
+   {
+    "key": "ae10.voltage",
+    "label": "AE10 · voltage",
+    "unit": "V"
+   },
+   {
+    "key": "totalFuelConsumption",
+    "label": "Total fuel consumption"
+   }
+  ],
+  "flowmeter": [
+   {
+    "key": "meter1.massFlowrate",
+    "label": "Meter1 · mass flowrate"
+   },
+   {
+    "key": "meter1.totalFuelCons",
+    "label": "Meter1 · total fuel cons"
+   },
+   {
+    "key": "meter2.volumeFlowrate",
+    "label": "Meter2 · volume flowrate"
+   },
+   {
+    "key": "meter2.density",
+    "label": "Meter2 · density"
+   },
+   {
+    "key": "meter10.temperature",
+    "label": "Meter10 · temperature",
+    "unit": "°C"
+   }
+  ],
+  "operation_mode": [
+   {
+    "key": "nested.a_b",
+    "label": "Nested · a b"
+   },
+   {
+    "key": "nested.camelCaseKey",
+    "label": "Nested · camel case key"
+   },
+   {
+    "key": "flag",
+    "label": "Flag"
+   },
+   {
+    "key": "mode",
+    "label": "Mode"
+   }
+  ],
+  "bunker": [
+   {
+    "key": "tank_2.volumeM3",
+    "label": "Tank 2 · volume m3"
+   },
+   {
+    "key": "Tank1.levelPct",
+    "label": "Tank1 · level pct"
+   },
+   {
+    "key": "a",
+    "label": "A"
+   },
+   {
+    "key": "B",
+    "label": "B"
+   }
+  ]
+ },
+ "labels": [
+  [
+   "port.volumeFlowrate",
+   "Port · volume flowrate"
+  ],
+  [
+   "ae1.totalRunningTime",
+   "Ae1 · total running time"
+  ],
+  [
+   "operation_mode",
+   "Operation mode"
+  ],
+  [
+   "a1B2C.x_yZ",
+   "A1 b2 c · x y z"
+  ],
+  [
+   "gps",
+   "Gps"
+  ],
+  [
+   "weather.wind_speed_10m",
+   "Weather · wind speed 10m"
+  ],
+  [
+   "ÄbcDef",
+   "Äbc def"
+  ]
+ ]
+}

@@ -1,0 +1,11 @@
+World Port Index Number,Region Name,Main Port Name,Alternate Port Name,UN/LOCODE,Country Code,World Water Body,Latitude,Longitude,Harbor Size,Channel Depth (m),Tugs - Assistance,Notes
+51190,Sumatra -- 51190,Belawan,,ID BLW,Indonesia,Malacca Strait,3°47'N,98°41'E,M,10.1,Y,
+51230,Java -- 51230,Tjilatjap,Cilacap,IDCXP,Indonesia,Indian Ocean,7-44S,109-00E,M,0,N,"quoted, with comma"
+51700,Moluccas,Ambon,,,Indonesia,Banda Sea,-3.69,128.18,S,,U,
+51710,Papua,Sorong,,IDSOQ,ID,Seram Sea,0 53S,131 15E,S,8,,
+51720,Sulawesi,Pelabuhan Bitung,,,Indonesia,Molucca Sea,"1,44","125,19",M,12,Y,
+51800,Kalimantan,Banjarmasin,,IDBDJ,,Java Sea,-3.31,114.56,M,6,Y,
+99999,Malaysia,Pasir Gudang,,MYPGU,Malaysia,Johor Strait,1.45,103.9,L,14,Y,
+51900,Batam,Tg. Uncang,,IDTUC,ID,Riau,1.10,103.95,S,,,
+51910,Batam,Sekupang,,,ID,Riau,1°06.5'N,103°56.0'E,S,,,
+51920,Nusa Tenggara,Tenau,Kupang,IDKOE,ID,Savu Sea,-10.19,123.53,M,,,

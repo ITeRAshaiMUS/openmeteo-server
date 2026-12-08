@@ -1,0 +1,204 @@
+// Package config reads the server settings from the environment (port of server/src/config.ts).
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/joho/godotenv"
+)
+
+// Rename is one "original=new" pair from RAMUS_RENAME_* / SHIP_ALERTS_CLIENT_MAP.
+type Rename struct {
+	From string
+	To   string
+}
+
+type Ramus struct {
+	APIURL          string
+	Token           string
+	IntervalMinutes float64
+	Resolution      string // minute | hour
+	Timezone        int    // 0, 7, 8 or 9
+	BackfillHours   float64
+	MaxDaysPerRun   float64
+	PageSize        int
+	QuotaReserve    float64
+	RetentionDays   float64
+	AssetIDs        []string
+	RenameAssets    []Rename
+	RenameCompanies []Rename
+}
+
+type ShipAlerts struct {
+	URL             string
+	IntervalSeconds float64
+	ClientMap       []Rename
+}
+
+type Tiles struct {
+	CacheDir  string
+	UserAgent string
+}
+
+type AssetWeather struct {
+	IntervalMinutes float64
+	LookbackHours   float64
+}
+
+type Config struct {
+	Port                        string
+	DatabaseURL                 string
+	CollectIntervalMinutes      float64
+	FieldCollectIntervalMinutes float64
+	ClientOrigin                string
+
+	CapCountries        []string
+	CapIntervalMinutes  float64
+	CapMaxAgeHours      float64
+	CapMaxFetchesPerRun int
+	CapUserAgent        string
+
+	Ramus        Ramus
+	ShipAlerts   ShipAlerts
+	Tiles        Tiles
+	AssetWeather AssetWeather
+}
+
+// C is the loaded configuration. Call Load once at startup (it is also loaded lazily by Get).
+var C *Config
+
+func Get() *Config {
+	if C == nil {
+		Load()
+	}
+	return C
+}
+
+func Load() *Config {
+	_ = godotenv.Load() // .env is optional, like "dotenv/config"
+
+	tz := 7
+	if n, err := strconv.Atoi(os.Getenv("RAMUS_TIMEZONE")); err == nil && slices.Contains([]int{0, 7, 8, 9}, n) {
+		tz = n
+	}
+	resolution := "minute"
+	if os.Getenv("RAMUS_RESOLUTION") == "hour" {
+		resolution = "hour"
+	}
+	cacheDir, err := filepath.Abs(str("TILE_CACHE_DIR", "tile-cache"))
+	if err != nil {
+		cacheDir = str("TILE_CACHE_DIR", "tile-cache")
+	}
+
+	C = &Config{
+		Port:                        str("PORT", "4000"),
+		DatabaseURL:                 str("DATABASE_URL", "postgres://postgres:postgres@localhost:5432/open_meteo"),
+		CollectIntervalMinutes:      num("COLLECT_INTERVAL_MINUTES", 60),
+		FieldCollectIntervalMinutes: num("FIELD_COLLECT_INTERVAL_MINUTES", 180),
+		ClientOrigin:                str("CLIENT_ORIGIN", "http://localhost:5173"),
+
+		CapCountries:        list(str("CAP_COUNTRIES", "IDN,SGP,MYS,PHL,THA,VNM,BRN,TLS,PNG,AUS,IND,LKA,HKG,JPN,ARE,OMN"), true),
+		CapIntervalMinutes:  num("CAP_INTERVAL_MINUTES", 10),
+		CapMaxAgeHours:      num("CAP_MAX_AGE_HOURS", 72),
+		CapMaxFetchesPerRun: int(num("CAP_MAX_FETCHES_PER_RUN", 150)),
+		CapUserAgent:        str("CAP_USER_AGENT", "MentariLangit-CAP-ingester/1.0 (+https://github.com/; weather dashboard)"),
+
+		Ramus: Ramus{
+			APIURL:          strings.TrimRight(str("RAMUS_API_URL", "https://api.ramus.asia"), "/"),
+			Token:           os.Getenv("RAMUS_API_TOKEN"),
+			IntervalMinutes: num("RAMUS_INTERVAL_MINUTES", 10),
+			Resolution:      resolution,
+			Timezone:        tz,
+			BackfillHours:   num("RAMUS_BACKFILL_HOURS", 24),
+			MaxDaysPerRun:   num("RAMUS_MAX_DAYS_PER_RUN", 2),
+			PageSize:        int(num("RAMUS_PAGE_SIZE", 100)),
+			QuotaReserve:    num("RAMUS_QUOTA_RESERVE", 20),
+			RetentionDays:   num("RAMUS_RETENTION_DAYS", 90),
+			AssetIDs:        list(os.Getenv("RAMUS_ASSET_IDS"), false),
+			RenameAssets:    ParseRenames(os.Getenv("RAMUS_RENAME_ASSETS")),
+			RenameCompanies: ParseRenames(os.Getenv("RAMUS_RENAME_COMPANIES")),
+		},
+		ShipAlerts: ShipAlerts{
+			URL:             strDefinedOK("SHIP_ALERTS_URL", "http://35.247.148.206:7321/api/alerts"),
+			IntervalSeconds: num("SHIP_ALERTS_INTERVAL_SECONDS", 60),
+			ClientMap:       ParseRenames(os.Getenv("SHIP_ALERTS_CLIENT_MAP")),
+		},
+		Tiles: Tiles{
+			CacheDir:  cacheDir,
+			UserAgent: str("TILE_USER_AGENT", "MentariLangit/1.0 (weather and fleet map; tile cache)"),
+		},
+		AssetWeather: AssetWeather{
+			IntervalMinutes: num("ASSET_WEATHER_INTERVAL_MINUTES", 30),
+			LookbackHours:   num("ASSET_WEATHER_LOOKBACK_HOURS", 48),
+		},
+	}
+	return C
+}
+
+// ParseRenames: "a=b; c=d" → [{a b} {c d}] (";" separated, so names may contain commas).
+func ParseRenames(value string) []Rename {
+	var out []Rename
+	for _, pair := range strings.Split(value, ";") {
+		from, to, ok := strings.Cut(pair, "=")
+		if !ok {
+			continue
+		}
+		from, to = strings.TrimSpace(from), strings.TrimSpace(to)
+		if from != "" && to != "" {
+			out = append(out, Rename{From: from, To: to})
+		}
+	}
+	return out
+}
+
+// str mirrors `process.env.X ?? def`: an unset variable gives the default, but so does an empty one
+// (an empty value is never a useful setting for these).
+func str(key, def string) string {
+	if v, ok := os.LookupEnv(key); ok && v != "" {
+		return v
+	}
+	return def
+}
+
+// strDefinedOK mirrors `process.env.X ?? def` exactly: a variable set to "" stays "" (used to disable a feature).
+func strDefinedOK(key, def string) string {
+	if v, ok := os.LookupEnv(key); ok {
+		return v
+	}
+	return def
+}
+
+// num mirrors Number(process.env.X ?? def).
+func num(key string, def float64) float64 {
+	v, ok := os.LookupEnv(key)
+	if !ok {
+		return def
+	}
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0 // Number("") === 0
+	}
+	f, err := strconv.ParseFloat(v, 64)
+	if err != nil {
+		return 0 // NaN: every interval check treats it as disabled
+	}
+	return f
+}
+
+func list(v string, upper bool) []string {
+	out := []string{}
+	for _, s := range strings.Split(v, ",") {
+		s = strings.TrimSpace(s)
+		if upper {
+			s = strings.ToUpper(s)
+		}
+		if s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
