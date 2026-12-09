@@ -57,6 +57,12 @@ type Config struct {
 	AlertsPort    string // internal API port of the alert service (MODE=alerts)
 	CollectorURL  string // base URL the backend / others use to reach the collector service
 	AlertsURL     string // base URL the collector / backend use to reach the alert service
+	// InternalToken, when set, is the shared bearer token of the internal collector and alert
+	// APIs: they reject requests without it (except /health) and the clients send it.
+	InternalToken string
+	// Migrate: run handlers.Migrate at startup (MIGRATE=false skips it, for services running
+	// under a role that does not own the tables).
+	Migrate bool
 
 	Port                        string
 	DatabaseURL                 string
@@ -108,6 +114,8 @@ func Load() *Config {
 		AlertsPort:    str("ALERTS_PORT", "8092"),
 		CollectorURL:  strings.TrimRight(str("COLLECTOR_URL", "http://localhost:8091"), "/"),
 		AlertsURL:     strings.TrimRight(str("ALERTS_URL", "http://localhost:8092"), "/"),
+		InternalToken: strings.TrimSpace(os.Getenv("INTERNAL_TOKEN")),
+		Migrate:       !slices.Contains([]string{"false", "0", "no", "off"}, strings.ToLower(strings.TrimSpace(os.Getenv("MIGRATE")))),
 
 		Port:                        str("PORT", "4000"),
 		DatabaseURL:                 str("DATABASE_URL", "postgres://postgres:postgres@localhost:5432/open_meteo"),

@@ -47,6 +47,7 @@ func TestRoutes(t *testing.T) {
 		{"GET", "/locations/1/collect", http.StatusMethodNotAllowed},
 		{"GET", "/field/collect", http.StatusMethodNotAllowed},
 		{"GET", "/ramus/sync", http.StatusMethodNotAllowed},
+		{"GET", "/history", http.StatusMethodNotAllowed},
 		{"POST", "/tides", http.StatusMethodNotAllowed},
 		{"POST", "/locations/1/tides", http.StatusMethodNotAllowed},
 		{"POST", "/field/wind/0/1/2", http.StatusMethodNotAllowed},
@@ -82,7 +83,7 @@ func TestIngestWebhook(t *testing.T) {
 		w.WriteHeader(http.StatusAccepted)
 	}))
 	defer srv.Close()
-	IngestWebhook(srv.URL, nil)(context.Background(), nil)
+	IngestWebhook(srv.URL, "", nil)(context.Background(), nil)
 	select {
 	case s := <-got:
 		if s != "POST /events/ramus-ingested application/json {}" {
@@ -90,6 +91,19 @@ func TestIngestWebhook(t *testing.T) {
 		}
 	default:
 		t.Fatal("webhook not called")
+	}
+}
+
+func TestIngestWebhookToken(t *testing.T) {
+	got := make(chan string, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got <- r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+	IngestWebhook(srv.URL, "tok", nil)(context.Background(), nil)
+	if a := <-got; a != "Bearer tok" {
+		t.Fatalf("authorization %q", a)
 	}
 }
 
@@ -106,10 +120,10 @@ func TestIngestWebhookBestEffort(t *testing.T) {
 	defer close(block)
 
 	start := time.Now()
-	IngestWebhook(slow.URL, &http.Client{Timeout: 100 * time.Millisecond})(context.Background(), nil)
+	IngestWebhook(slow.URL, "", &http.Client{Timeout: 100 * time.Millisecond})(context.Background(), nil)
 	if d := time.Since(start); d > 2*time.Second {
 		t.Fatalf("slow webhook blocked for %v", d)
 	}
 	// Nothing listening: returns (and logs) without panicking.
-	IngestWebhook("http://127.0.0.1:1", nil)(context.Background(), nil)
+	IngestWebhook("http://127.0.0.1:1", "", nil)(context.Background(), nil)
 }

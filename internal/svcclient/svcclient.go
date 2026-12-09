@@ -10,6 +10,7 @@ package svcclient
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -46,6 +47,33 @@ type client struct {
 	base        string
 	http        *http.Client
 	short, long time.Duration
+	token       string // INTERNAL_TOKEN; "" sends no Authorization header
+}
+
+// SetAuth adds the internal bearer token to req (nothing when token is empty).
+func SetAuth(req *http.Request, token string) {
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+}
+
+// RequireToken guards an internal API with the shared bearer token: requests without
+// "Authorization: Bearer <token>" get 401 {"error"}, except GET /health (for probes). An empty
+// token disables the check.
+func RequireToken(token string, next http.Handler) http.Handler {
+	if token == "" {
+		return next
+	}
+	want := []byte("Bearer " + token)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), want) == 1 {
+			next.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		w.Write([]byte(`{"error":"missing or wrong internal token"}` + "\n"))
+	})
 }
 
 func newClient(service, baseURL string, hc *http.Client) client {
@@ -76,6 +104,7 @@ func (c client) do(ctx context.Context, timeout time.Duration, method, path stri
 		return err
 	}
 	req.Header.Set("Accept", "application/json")
+	SetAuth(req, c.token)
 	if rd != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -135,6 +164,12 @@ func NewCollector(baseURL string, hc *http.Client) *Collector {
 
 // SetTimeouts overrides the short (state, triggers) and long (synchronous jobs) timeouts.
 func (c *Collector) SetTimeouts(short, long time.Duration) { c.c.short, c.c.long = short, long }
+
+// SetToken sets the internal bearer token sent with every call (INTERNAL_TOKEN).
+func (c *Collector) SetToken(token string) { c.c.token = token }
+
+// Token is the internal bearer token (for the reverse proxy).
+func (c *Collector) Token() string { return c.c.token }
 
 // BaseURL is the collector's base URL (for the reverse proxy).
 func (c *Collector) BaseURL() string { return c.c.base }
@@ -205,6 +240,9 @@ func NewAlerts(baseURL string, hc *http.Client) *Alerts {
 
 // SetTimeouts overrides the short (state, triggers) and long (synchronous jobs) timeouts.
 func (a *Alerts) SetTimeouts(short, long time.Duration) { a.c.short, a.c.long = short, long }
+
+// SetToken sets the internal bearer token sent with every call (INTERNAL_TOKEN).
+func (a *Alerts) SetToken(token string) { a.c.token = token }
 
 // FencesCheck runs the asset zone check now (POST /fences/check) and returns the crossings.
 func (a *Alerts) FencesCheck(ctx context.Context) (int, error) {

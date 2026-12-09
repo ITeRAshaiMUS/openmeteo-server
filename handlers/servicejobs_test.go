@@ -7,6 +7,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -286,6 +287,75 @@ func TestRemoteFieldAndTidesProxy(t *testing.T) {
 	case s := <-got:
 		t.Fatalf("unexpected upstream call %+v", s)
 	default:
+	}
+}
+
+// POST /history (mounted under the stripped /history prefix) goes to the collector's POST /history
+// with its body; the collector's status (e.g. 429 from Open-Meteo) comes back unchanged.
+func TestRemoteHistoryProxy(t *testing.T) {
+	type seen struct{ method, path, body string }
+	got := make(chan seen, 1)
+	var status atomic.Int32
+	status.Store(200)
+	remoteSetup(t, func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got <- seen{r.Method, r.URL.Path, string(b)}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(int(status.Load()))
+		if status.Load() == 200 {
+			w.Write([]byte(`{"start":"2026-01-01","end":"2026-01-07","fetched":24,"fromCache":false}`))
+		} else {
+			w.Write([]byte(`{"error":"Open-Meteo rate limit"}`))
+		}
+	}, nil)
+	mux := http.NewServeMux()
+	Mount(mux, "/history", HistoryRouter(nil))
+	root := http.NewServeMux()
+	root.Handle("/api/", http.StripPrefix("/api", mux))
+	root.Handle("/", mux)
+
+	body := `{"date":"2026-01-04"}`
+	for _, path := range []string{"/api/history", "/history"} {
+		rec := call(root, "POST", path, body)
+		s := <-got
+		if s.method != "POST" || s.path != "/history" || s.body != body {
+			t.Errorf("%s: upstream saw %+v", path, s)
+		}
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"fetched":24`) {
+			t.Errorf("%s: got %d %s", path, rec.Code, rec.Body.String())
+		}
+	}
+	status.Store(429)
+	rec := call(root, "POST", "/history", body)
+	<-got
+	if rec.Code != 429 || !strings.Contains(rec.Body.String(), "rate limit") {
+		t.Fatalf("429: got %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// The proxy sends the internal token instead of the user's Authorization header.
+func TestRemoteProxyToken(t *testing.T) {
+	got := make(chan string, 1)
+	cs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got <- r.Header.Get("Authorization")
+		w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(cs.Close)
+	c := svcclient.NewCollector(cs.URL, nil)
+	c.SetToken("tok")
+	j, err := NewRemoteJobs(c, svcclient.NewAlerts(cs.URL, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	SetJobs(j)
+	t.Cleanup(func() { SetJobs(nil) })
+	mux := http.NewServeMux()
+	RegisterField(mux, nil)
+	req := httptest.NewRequest("GET", "/tides?lat=1&lon=2", nil)
+	req.Header.Set("Authorization", "Bearer user-session")
+	mux.ServeHTTP(httptest.NewRecorder(), req)
+	if a := <-got; a != "Bearer tok" {
+		t.Fatalf("authorization %q", a)
 	}
 }
 

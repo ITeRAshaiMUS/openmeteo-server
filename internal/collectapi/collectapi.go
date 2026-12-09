@@ -1,6 +1,7 @@
 // Package collectapi is the internal HTTP API of the collector service (MODE=collector): it starts
 // collection jobs on demand and serves the routes that fetch from Open-Meteo and write as they
-// read (field tiles, tides). It is meant for the internal network only (no auth, no CORS).
+// read (field tiles, tides). It is meant for the internal network only (no CORS); app wraps it in
+// svcclient.RequireToken when INTERNAL_TOKEN is set.
 //
 // Routes (responses are the same as the backend's public routes of the same name):
 //
@@ -10,6 +11,7 @@
 //	POST /collect-all                    collector.CollectAll results
 //	POST /locations/{id}/collect         {"rows": n}
 //	POST /field/collect                  field.CollectFields result
+//	POST /history                        {"start","end","fetched","fromCache"} (body {date, before?, after?})
 //	POST /ramus/sync                     202 {"started": true} | 409 {"error"} | 400 {"error"}
 //	GET  /field/{type}/{step}/{tx}/{ty}  one field tile
 //	GET  /tides?lat=&lon=                tide series
@@ -26,6 +28,7 @@ import (
 	"openmeteo-server/handlers"
 	"openmeteo-server/internal/config"
 	"openmeteo-server/internal/ramus"
+	"openmeteo-server/internal/svcclient"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -55,6 +58,7 @@ func New(db *pgxpool.Pool) http.Handler {
 	mux.HandleFunc("POST /collect-all", handlers.CollectAllHandler(db))
 	mux.HandleFunc("POST /locations/{id}/collect", handlers.CollectLocationHandler(db))
 	mux.HandleFunc("POST /field/collect", handlers.FieldCollectHandler(db))
+	mux.HandleFunc("POST /history", handlers.HistoryCollectHandler(db))
 	mux.HandleFunc("POST /ramus/sync", handlers.RamusSyncHandler(db))
 	mux.HandleFunc("GET /field/{type}/{step}/{tx}/{ty}", handlers.FieldTileHandler(db))
 	mux.HandleFunc("GET /tides", handlers.TidesHandler(db))
@@ -90,8 +94,8 @@ const WebhookTimeout = 5 * time.Second
 
 // IngestWebhook returns a ramus.AfterIngest hook that tells the alert service a RAMUS ingest just
 // finished: POST {alertsURL}/events/ramus-ingested. Best effort: failures are logged, never
-// returned (the alert service also polls as a fallback).
-func IngestWebhook(alertsURL string, client *http.Client) func(ctx context.Context, db *pgxpool.Pool) {
+// returned (the alert service also polls as a fallback). token is INTERNAL_TOKEN ("" = none).
+func IngestWebhook(alertsURL, token string, client *http.Client) func(ctx context.Context, db *pgxpool.Pool) {
 	if client == nil {
 		client = &http.Client{Timeout: WebhookTimeout}
 	}
@@ -105,6 +109,7 @@ func IngestWebhook(alertsURL string, client *http.Client) func(ctx context.Conte
 			return
 		}
 		req.Header.Set("Content-Type", "application/json")
+		svcclient.SetAuth(req, token)
 		res, err := client.Do(req)
 		if err != nil {
 			log.Printf("[zones] ingest webhook to %s failed: %v", url, err)

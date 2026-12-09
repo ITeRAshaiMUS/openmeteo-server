@@ -45,6 +45,11 @@ curl -X POST localhost:4000/collect-all      # collector logs the run
 
 `DATABASE_URL` is used by every service (default `postgres://postgres:postgres@localhost:5432/open_meteo`). `MODE` picks the service.
 
+Shared by every service:
+
+- `INTERNAL_TOKEN`: shared bearer token of the internal APIs. When set, the collector and alert APIs answer 401 without `Authorization: Bearer <token>` (except `GET /health`), and the backend client, the backend's reverse proxy and the collector's webhook send it. Empty = no check (a warning is logged at start). Set the same value on all three services.
+- `MIGRATE`: `false` (or `0`, `no`, `off`) skips `handlers.Migrate` at startup. Default: migrate.
+
 | Service | Variables (default) |
 |---|---|
 | Backend | `PORT` (4000), `CLIENT_ORIGIN` (http://localhost:5173), `CLIENT_DIST` (client/dist), `TILE_CACHE_DIR` (tile-cache), `TILE_USER_AGENT`, `COLLECTOR_URL` (http://localhost:8091), `ALERTS_URL` (http://localhost:8092) |
@@ -55,7 +60,7 @@ curl -X POST localhost:4000/collect-all      # collector logs the run
 
 ## Internal APIs
 
-No auth, no CORS: **internal network only.** Do not expose 8091/8092.
+No CORS; auth only through `INTERNAL_TOKEN` (see above). **Internal network only:** do not expose 8091/8092.
 
 ### Collector (`COLLECTOR_PORT`, 8091)
 
@@ -66,6 +71,7 @@ No auth, no CORS: **internal network only.** Do not expose 8091/8092.
 | `POST /collect-all` | City weather results, like the public route |
 | `POST /locations/{id}/collect` | Body `{pastDays?, forecastDays?}` → `{rows}` |
 | `POST /field/collect` | Points refreshed per layer |
+| `POST /history` | Body `{date, before?, after?}` → `{start, end, fetched, fromCache}` (Open-Meteo archive/forecast into `weather_readings`; 429 if Open-Meteo rate-limits) |
 | `POST /ramus/sync` | 202 `{started: true}`; 409 if a run is in progress; 400 if no `RAMUS_API_TOKEN` |
 | `GET /field/{type}/{step}/{tx}/{ty}` | One field tile (fetches and stores missing points) |
 | `GET /tides?lat=&lon=` | Tide series |
@@ -94,7 +100,7 @@ Implemented by `handlers.RemoteJobs` (`handlers/servicejobs.go`) on top of `inte
 
 - No schedulers, no `ramus.ApplyRenames`, no port import, no in-process zone hooks.
 - Job routes forward to the services: `/collect-all`, `/locations/{id}/collect`, the initial 7-day collect on `POST /locations`, `/field/collect`, `/ramus/sync` and the `/ramus/status` ingest state and RAMUS settings (`enabled`, `running`, `usage`, `intervalMinutes`, `resolution`, `timezone`, `retentionDays`) go to the collector; `/alerts/ingest`, the follow-up ingest on `PUT /alerts/countries`, the country list on `GET /alerts/countries`, `/notifications/check`, the zone check on `PATCH /geofences/{id}` and the ship-alert sync state on `GET /ship-alerts` go to alerts. The backend needs no `RAMUS_API_TOKEN`: the collector decides (its 400 is passed through).
-- `/field/*` tiles, `/tides` and `/locations/{id}/tides` are reverse-proxied to the collector, since they fetch and write as they read.
+- `/field/*` tiles, `/tides`, `/locations/{id}/tides` and `POST /history` are reverse-proxied to the collector, since they fetch and write. The proxy drops the client's `Authorization` header and sends `INTERNAL_TOKEN`.
 - Reads and user-owned writes (locations, measurements, geofences, rules, notification read state, settings) stay on the database.
 
 In `MODE=all` the same handlers call the jobs in-process (`handlers.LocalJobs`), as before.
@@ -110,7 +116,7 @@ In `MODE=all` the same handlers call the jobs in-process (`handlers.LocalJobs`),
 
 [`docs/sql/roles.sql`](../sql/roles.sql) creates `mentari_collection`, `mentari_alerts` and `mentari_backend` (manual, superuser). It is **not wired in**: every service still uses `DATABASE_URL`. To use the roles, give each service its own `DATABASE_URL`.
 
-Migrate needs the table owner, under any of the three roles. Until a `MIGRATE=false` switch exists (follow-up), keep services on the owner role, or migration fails at startup.
+Migrate needs the table owner. Run it once with the owner role (any mode, `MIGRATE` unset), then start the services under their roles with `MIGRATE=false`.
 
 ## Tests
 
@@ -122,13 +128,12 @@ No Dockerfile here; it lives in `../open-meteo-app`. To deploy the split, run th
 
 ## Known gaps in Phase 1
 
-- **`GET /history` still collects in the backend.** `handlers/history.go` (user-owned, not changed in Phase 1) fetches Open-Meteo for missing days and upserts `weather_readings` from the backend process. Under `mentari_backend` (SELECT-only on `weather_readings`) this would fail; route it to the collector before wiring the roles.
 - **Other Open-Meteo / register fetches in the backend (read-only, nothing stored):** `/geocode`, `/point`, `/locations/{id}/current` (live, falls back to `weather_readings`) and `/alerts/feeds` (WMO register).
 - **Zone rules still fetch Open-Meteo from alerts.** `zone.RuleHit` → `field.LoadFieldSeries` fetches missing grid points and writes `field_points` from the alert process, with its own rate budget.
 - **Port import writes a user table.** The collector's port import upserts port zones into `geofences`.
 - **`cap.RequestIngest`** works in any mode, but when `CAP_INTERVAL_MINUTES` is 0 the scheduler never sets its context, so on-demand runs use a background context that shutdown does not cancel.
-- **No auth on internal APIs.** Network isolation only; add a shared token or mTLS.
-- **roles.sql not wired**, and Migrate needs the owner (`MIGRATE=false` follow-up).
+- **Internal auth is a shared token**, sent in clear over HTTP: fine on a private network; use TLS or mTLS if the services talk across hosts.
+- **roles.sql not applied by any script.** Run it by hand, then give each service its own `DATABASE_URL` and `MIGRATE=false` (keep one owner-role process or deploy step migrating).
 - **Same repo and module.** Separate repo later.
 - **No Dockerfile in this repo**, so the three-service deploy is not scripted yet.
 
@@ -140,8 +145,9 @@ From the design: _Mentari backend has no schedulers left and reads only through 
 |---|---|
 | Backend has no schedulers (`MODE=backend`) | Done |
 | Collection and alert jobs run as their own processes | Done (`cmd/collector`, `cmd/alerts`) |
-| Backend reaches jobs only through internal APIs | Done (remote `Jobs`, reverse proxy), except `GET /history` (see gaps) |
+| Backend reaches jobs only through internal APIs | Done (remote `Jobs`, reverse proxy, including `POST /history`) |
 | Backend reads collection data only through a Read API | Not started: it still reads the shared tables directly |
-| Read-only DB role for the backend | Script written, not wired |
+| Read-only DB role for the backend | Script written; usable with `MIGRATE=false` (applied by hand) |
+| Internal API auth | Done (`INTERNAL_TOKEN`) |
 | Separate repo and deploy | Not started |
 | `RAMUS_RETENTION_DAYS` = 0 | Done |

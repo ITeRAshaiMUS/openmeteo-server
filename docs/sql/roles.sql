@@ -20,8 +20,8 @@
 -- MIGRATIONS. Every mode runs handlers.Migrate at startup. Its DDL (CREATE TABLE/INDEX IF NOT
 -- EXISTS, ALTER TABLE ... ADD COLUMN IF NOT EXISTS, CREATE OR REPLACE VIEW) needs the table owner,
 -- so it fails under any of the three roles below, not just the backend one. Run migrations with the
--- owner role. Follow-up (not implemented): a MIGRATE=false switch so services can start with these
--- roles while a one-off owner process (or deploy step) runs the migration.
+-- owner role (one service or a deploy step with MIGRATE unset), then start the services under these
+-- roles with MIGRATE=false, which skips Migrate.
 --
 -- Table ownership follows the code as of 2026-12-08 (schema in handlers/db.go, writes found by grep).
 -- Foreign-key cascades (e.g. deleting a location deletes its weather_readings) run with the table
@@ -102,9 +102,8 @@ GRANT INSERT, UPDATE, DELETE ON
   app_settings            -- notify_settings and cap_countries are saved from the app
 TO mentari_backend;
 
--- NOT granted, known Phase 1 leftover: GET /history (handlers/history.go) still upserts missing
--- days into weather_readings from the backend, so it fails under this role until that route goes
--- through the collector.
+-- Not needed: POST /history (handlers/history.go) upserts weather_readings, but in MODE=backend it
+-- is proxied to the collector, which writes under mentari_collection.
 
 -- notifications: the bell's read state (UPDATE read_at), deleting one or all (DELETE), and
 -- notifications the browser posts (INSERT, POST /notifications). The alert service creates the rest.

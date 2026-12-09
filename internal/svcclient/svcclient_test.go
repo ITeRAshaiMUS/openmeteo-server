@@ -170,3 +170,66 @@ func TestTimeoutAndUnreachable(t *testing.T) {
 		t.Fatalf("unreachable: %v", err)
 	}
 }
+
+func TestRequireToken(t *testing.T) {
+	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"ok":true}`)) })
+	h := RequireToken("s3cret", ok)
+	for _, tc := range []struct {
+		path, auth string
+		code       int
+	}{
+		{"/status", "", 401},
+		{"/status", "Bearer wrong", 401},
+		{"/status", "s3cret", 401},
+		{"/status", "Bearer s3cret", 200},
+		{"/health", "", 200},
+	} {
+		req := httptest.NewRequest("GET", tc.path, nil)
+		if tc.auth != "" {
+			req.Header.Set("Authorization", tc.auth)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != tc.code {
+			t.Errorf("%s %q: got %d, want %d", tc.path, tc.auth, rec.Code, tc.code)
+		}
+	}
+	// No token: no check.
+	rec := httptest.NewRecorder()
+	RequireToken("", ok).ServeHTTP(rec, httptest.NewRequest("GET", "/status", nil))
+	if rec.Code != 200 {
+		t.Fatalf("empty token: %d", rec.Code)
+	}
+}
+
+// The clients send the token, and a guarded service accepts them end to end.
+func TestClientsSendToken(t *testing.T) {
+	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/status":
+			w.Write([]byte(`{"running":false}`))
+		case "/ship-alerts/state":
+			w.Write([]byte(`{"lastSync":null,"lastError":null}`))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	srv := httptest.NewServer(RequireToken("tok", inner))
+	t.Cleanup(srv.Close)
+	ctx := context.Background()
+
+	c := NewCollector(srv.URL, nil)
+	var se *StatusError
+	if _, err := c.Status(ctx); !errors.As(err, &se) || se.Status != 401 {
+		t.Fatalf("no token: %v", err)
+	}
+	c.SetToken("tok")
+	if _, err := c.Status(ctx); err != nil {
+		t.Fatalf("collector with token: %v", err)
+	}
+	a := NewAlerts(srv.URL, nil)
+	a.SetToken("tok")
+	if _, _, err := a.ShipAlertsState(ctx); err != nil {
+		t.Fatalf("alerts with token: %v", err)
+	}
+}

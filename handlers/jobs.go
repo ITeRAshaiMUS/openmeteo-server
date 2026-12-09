@@ -44,6 +44,12 @@ func LocationTidesHandler(db *pgxpool.Pool) http.HandlerFunc {
 	return handle(newFieldRoutes(db).locationTides)
 }
 
+// HistoryCollectHandler is POST /history (body {date, before?, after?} → {start, end, fetched,
+// fromCache}): fetches missing hours from Open-Meteo and stores them in weather_readings.
+func HistoryCollectHandler(db *pgxpool.Pool) http.HandlerFunc {
+	return handle((&historys{db: db}).create)
+}
+
 // RamusSyncHandler is POST /ramus/sync (202 {started:true}, 409 while a run is in progress,
 // 400 without RAMUS_API_TOKEN).
 func RamusSyncHandler(db *pgxpool.Pool) http.HandlerFunc {

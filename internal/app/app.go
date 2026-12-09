@@ -78,10 +78,10 @@ func RunAll(ctx context.Context) error {
 // tile / tide reads (which fetch and store) are reverse-proxied to the collector.
 func RunBackend(ctx context.Context) error {
 	cfg := config.Get()
-	remote, err := handlers.NewRemoteJobs(
-		svcclient.NewCollector(cfg.CollectorURL, nil),
-		svcclient.NewAlerts(cfg.AlertsURL, nil),
-	)
+	cc, ac := svcclient.NewCollector(cfg.CollectorURL, nil), svcclient.NewAlerts(cfg.AlertsURL, nil)
+	cc.SetToken(cfg.InternalToken)
+	ac.SetToken(cfg.InternalToken)
+	remote, err := handlers.NewRemoteJobs(cc, ac)
 	if err != nil {
 		return fmt.Errorf("COLLECTOR_URL: %w", err)
 	}
@@ -111,8 +111,9 @@ func RunCollector(ctx context.Context) error {
 	if err := ramus.ApplyRenames(ctx, db); err != nil {
 		return err
 	}
-	ramus.AfterIngest = collectapi.IngestWebhook(cfg.AlertsURL, nil)
-	srv := newServer(ctx, ":"+cfg.CollectorPort, collectapi.New(db))
+	ramus.AfterIngest = collectapi.IngestWebhook(cfg.AlertsURL, cfg.InternalToken, nil)
+	warnNoToken(cfg, "collector")
+	srv := newServer(ctx, ":"+cfg.CollectorPort, svcclient.RequireToken(cfg.InternalToken, collectapi.New(db)))
 	startCollectorJobs(ctx, db, cfg)
 	log.Printf("Collector API listening on http://localhost:%s (alerts at %s)", cfg.CollectorPort, cfg.AlertsURL)
 	return listen(srv)
@@ -132,7 +133,8 @@ func RunAlerts(ctx context.Context) error {
 	}
 	defer db.Close()
 	wireLocalFenceHooks()
-	srv := newServer(ctx, ":"+cfg.AlertsPort, alertapi.New(alertapi.Default(ctx, db)))
+	warnNoToken(cfg, "alerts")
+	srv := newServer(ctx, ":"+cfg.AlertsPort, svcclient.RequireToken(cfg.InternalToken, alertapi.New(alertapi.Default(ctx, db))))
 	startAlertJobs(ctx, db)
 	sched.Every(ctx, "[zones] fallback check", time.Minute, FenceFallbackInterval, func(ctx context.Context) {
 		checkFences(ctx, db)
@@ -143,8 +145,19 @@ func RunAlerts(ctx context.Context) error {
 
 // ---------- shared wiring ----------
 
+// warnNoToken logs that an internal API is open to anyone who can reach its port.
+func warnNoToken(cfg *config.Config, service string) {
+	if cfg.InternalToken == "" {
+		log.Printf("WARNING: INTERNAL_TOKEN is not set: the %s API accepts unauthenticated requests (internal network only)", service)
+	}
+}
+
 func openDB(ctx context.Context) (*pgxpool.Pool, error) {
 	db := handlers.MustDBPool(ctx)
+	if !config.Get().Migrate {
+		log.Printf("MIGRATE=false: skipping schema migration")
+		return db, nil
+	}
 	if err := handlers.Migrate(ctx, db); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate: %w", err)

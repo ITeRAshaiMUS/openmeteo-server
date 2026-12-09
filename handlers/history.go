@@ -66,7 +66,8 @@ func HistoryRouter(db *pgxpool.Pool) http.Handler {
 	h := &historys{db: db}
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("POST /{$}", handle(h.create))
+	// Collecting fetches Open-Meteo and writes weather_readings: the collector does it (MODE=backend proxies).
+	mux.HandleFunc("POST /{$}", proxiedToCollectorAt("/history", h.create))
 	mux.HandleFunc("GET /days", handle(h.days))
 	return mux
 }

@@ -122,6 +122,21 @@ func proxiedToCollector(fn func(http.ResponseWriter, *http.Request) error) http.
 	}
 }
 
+// proxiedToCollectorAt is proxiedToCollector for a route mounted under a stripped prefix: the
+// proxied request goes to path on the collector (e.g. POST /history, served by HistoryRouter at "/").
+func proxiedToCollectorAt(path string, fn func(http.ResponseWriter, *http.Request) error) http.HandlerFunc {
+	local := handle(fn)
+	return func(w http.ResponseWriter, r *http.Request) {
+		if p := collectorProxy(); p != nil {
+			r2 := r.Clone(r.Context())
+			r2.URL.Path, r2.URL.RawPath = path, ""
+			p.ServeHTTP(w, r2)
+			return
+		}
+		local(w, r)
+	}
+}
+
 // ---------- local ----------
 
 // LocalJobs runs every job in-process (MODE=all, the collector and alert services, tests).
@@ -204,6 +219,8 @@ func NewRemoteJobs(c *svcclient.Collector, a *svcclient.Alerts) (*RemoteJobs, er
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target) // keeps the path (e.g. /field/wind/2/3/4) and the query
 			pr.SetXForwarded()
+			pr.Out.Header.Del("Authorization") // the user's credentials are not the collector's
+			svcclient.SetAuth(pr.Out, c.Token())
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			log.Printf("collector proxy: %s %s: %v", r.Method, r.URL.Path, err)
