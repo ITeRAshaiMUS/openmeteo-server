@@ -10,10 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"openmeteo-server/internal/config"
 	"openmeteo-server/internal/geo"
 	"openmeteo-server/internal/openmeteo"
-	"openmeteo-server/internal/ramus"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/sync/errgroup"
@@ -80,18 +78,21 @@ func (rr *ramusRoutes) status(w http.ResponseWriter, r *http.Request) error {
 	if err := g.Wait(); err != nil {
 		return err
 	}
-	cfg := config.Get().Ramus
+	st, err := jobs().RamusState(r.Context())
+	if err != nil {
+		log.Printf("ramus status: %v", err) // still answer from the DB, as not running
+	}
 	var usage any
-	if u := ramus.LastUsage(); u != nil {
-		usage = u
+	if st.LastUsage != nil {
+		usage = st.LastUsage
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"enabled":         cfg.Token != "" && cfg.IntervalMinutes > 0,
-		"running":         ramus.Running(),
-		"intervalMinutes": cfg.IntervalMinutes,
-		"resolution":      cfg.Resolution,
-		"timezone":        cfg.Timezone,
-		"retentionDays":   cfg.RetentionDays,
+		"enabled":         st.Enabled,
+		"running":         st.Running,
+		"intervalMinutes": st.IntervalMinutes,
+		"resolution":      st.Resolution,
+		"timezone":        st.Timezone,
+		"retentionDays":   st.RetentionDays,
 		"usage":           usage,
 		"assets":          state,
 		"runs":            runs,
@@ -101,10 +102,11 @@ func (rr *ramusRoutes) status(w http.ResponseWriter, r *http.Request) error {
 
 // POST /ramus/sync: start a run now (also refreshes assets/devices and quota).
 func (rr *ramusRoutes) sync(w http.ResponseWriter, r *http.Request) error {
-	if config.Get().Ramus.Token == "" {
-		return badRequest("RAMUS_API_TOKEN is not set")
+	started, err := jobs().RamusSync(r.Context(), rr.db)
+	if err != nil {
+		return err
 	}
-	if !ramus.StartSync(rr.db) {
+	if !started {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "A RAMUS ingest run is already in progress"})
 		return nil
 	}

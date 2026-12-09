@@ -1,0 +1,172 @@
+package svcclient
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func server(t *testing.T, h http.HandlerFunc) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestCollectorSuccess(t *testing.T) {
+	var gotBody map[string]any
+	srv := server(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /status":
+			w.Write([]byte(`{"running":true,"lastUsage":{"remaining":5},"enabled":true,"intervalMinutes":15,"resolution":"minute","timezone":7,"retentionDays":0}`))
+		case "POST /collect-all":
+			w.Write([]byte(`[{"locationId":1,"rows":24},{"locationId":2,"error":"boom"}]`))
+		case "POST /locations/7/collect":
+			if r.Header.Get("Content-Type") != "application/json" {
+				t.Errorf("content-type %q", r.Header.Get("Content-Type"))
+			}
+			json.NewDecoder(r.Body).Decode(&gotBody)
+			w.Write([]byte(`{"rows":42}`))
+		case "POST /field/collect":
+			w.Write([]byte(`{"wind":1,"waves":2,"sea_level":3}`))
+		case "POST /ramus/sync":
+			w.WriteHeader(http.StatusAccepted)
+			w.Write([]byte(`{"started":true}`))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	c := NewCollector(srv.URL+"/", nil)
+	ctx := context.Background()
+
+	st, err := c.Status(ctx)
+	if err != nil || !st.Running || st.LastUsage["remaining"] != float64(5) || st.Enabled == nil || !*st.Enabled ||
+		st.IntervalMinutes != 15 || st.Resolution != "minute" || st.Timezone != 7 {
+		t.Fatalf("status %+v %v", st, err)
+	}
+	res, err := c.CollectAll(ctx)
+	if err != nil || len(res) != 2 || *res[0].Rows != 24 || *res[1].Error != "boom" {
+		t.Fatalf("collect-all %+v %v", res, err)
+	}
+	n, err := c.CollectLocation(ctx, 7, 3, 5)
+	if err != nil || n != 42 || gotBody["pastDays"] != float64(3) || gotBody["forecastDays"] != float64(5) {
+		t.Fatalf("collect location %d %v body %v", n, err, gotBody)
+	}
+	fr, err := c.FieldCollect(ctx)
+	if err != nil || fr.Wind != 1 || fr.Waves != 2 || fr.SeaLevel != 3 {
+		t.Fatalf("field collect %+v %v", fr, err)
+	}
+	if err := c.RamusSync(ctx); err != nil {
+		t.Fatalf("sync %v", err)
+	}
+}
+
+func TestAlertsSuccess(t *testing.T) {
+	srv := server(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "POST /fences/check":
+			w.Write([]byte(`{"crossings":2}`))
+		case "POST /cap/ingest":
+			w.Write([]byte(`{"results":[{"feedId":"gdacs","status":"ok"}],"registerError":null}`))
+		case "POST /cap/request-ingest":
+			w.WriteHeader(http.StatusAccepted)
+			w.Write([]byte(`{"requested":true}`))
+		case "GET /cap/status":
+			w.Write([]byte(`{"countries":[{"code":"IDN","name":"Indonesia","feeds":["BMKG"]}],"registerError":"down"}`))
+		case "POST /notifications/check":
+			w.Write([]byte(`{"created":4}`))
+		case "GET /ship-alerts/state":
+			w.Write([]byte(`{"lastSync":"2026-01-01T00:00:00.000Z","lastError":null}`))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	a := NewAlerts(srv.URL, nil)
+	ctx := context.Background()
+	if n, err := a.FencesCheck(ctx); err != nil || n != 2 {
+		t.Fatalf("fences %d %v", n, err)
+	}
+	if res, err := a.CapIngest(ctx); err != nil || len(res.Results) != 1 || res.Results[0].FeedID != "gdacs" || res.RegisterError != nil {
+		t.Fatalf("cap ingest %+v %v", res, err)
+	}
+	if err := a.CapRequestIngest(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if cs, re, err := a.CapStatus(ctx); err != nil || len(cs) != 1 || cs[0].Code != "IDN" || re == nil || *re != "down" {
+		t.Fatalf("cap status %+v %v %v", cs, re, err)
+	}
+	if n, err := a.NotificationsCheck(ctx); err != nil || n != 4 {
+		t.Fatalf("notifications %d %v", n, err)
+	}
+	if ls, le, err := a.ShipAlertsState(ctx); err != nil || ls == nil || *ls != "2026-01-01T00:00:00.000Z" || le != nil {
+		t.Fatalf("ship alerts %v %v %v", ls, le, err)
+	}
+}
+
+func TestStatusErrorPropagation(t *testing.T) {
+	srv := server(t, func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		switch r.URL.Path {
+		case "/ramus/sync":
+			w.WriteHeader(http.StatusConflict)
+			w.Write([]byte(`{"error":"A RAMUS ingest run is already in progress"}`))
+		case "/collect-all":
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte(`{"error":"Open-Meteo 429"}`))
+		default:
+			w.WriteHeader(http.StatusBadGateway)
+			w.Write([]byte("<html>bad gateway</html>"))
+		}
+	})
+	c := NewCollector(srv.URL, nil)
+	ctx := context.Background()
+
+	err := c.RamusSync(ctx)
+	var se *StatusError
+	if !errors.As(err, &se) || se.Status != http.StatusConflict || se.Message != "A RAMUS ingest run is already in progress" ||
+		se.Service != "collector" || !strings.Contains(string(se.Body), "already in progress") {
+		t.Fatalf("409: %#v", err)
+	}
+	if _, err := c.CollectAll(ctx); !errors.As(err, &se) || se.Status != 500 || se.Message != "Open-Meteo 429" {
+		t.Fatalf("500: %#v", err)
+	}
+	if _, err := c.FieldCollect(ctx); !errors.As(err, &se) || se.Status != 502 || !strings.Contains(se.Message, "HTTP 502: <html>") {
+		t.Fatalf("non-JSON: %#v", err)
+	}
+}
+
+func TestTimeoutAndUnreachable(t *testing.T) {
+	release := make(chan struct{})
+	srv := server(t, func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	})
+	defer close(release)
+	c := NewCollector(srv.URL, nil)
+	c.SetTimeouts(50*time.Millisecond, time.Minute)
+	start := time.Now()
+	_, err := c.Status(context.Background())
+	var se *StatusError
+	if err == nil || errors.As(err, &se) || !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("timeout: %v", err)
+	}
+	if time.Since(start) > 5*time.Second {
+		t.Fatal("timeout not applied")
+	}
+
+	dead := httptest.NewServer(http.NotFoundHandler())
+	dead.Close()
+	a := NewAlerts(dead.URL, nil)
+	if _, err := a.NotificationsCheck(context.Background()); err == nil || errors.As(err, &se) ||
+		!strings.HasPrefix(err.Error(), "alerts service:") {
+		t.Fatalf("unreachable: %v", err)
+	}
+}

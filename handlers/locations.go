@@ -284,7 +284,7 @@ func (l *locRoutes) create(w http.ResponseWriter, r *http.Request) error {
 	// Seed the new location with a week of history plus the forecast.
 	var collected int64
 	var collectError *string
-	if n, err := collector.CollectLocation(ctx, l.db, location, 7, 7); err != nil {
+	if n, err := jobs().CollectLocation(ctx, l.db, location, 7, 7); err != nil {
 		msg := err.Error()
 		collectError = &msg
 	} else {
@@ -323,7 +323,7 @@ func (l *locRoutes) collect(w http.ResponseWriter, r *http.Request) error {
 	}
 	pastDays := toIntAny(body["pastDays"], 1, 0, 92)
 	forecastDays := toIntAny(body["forecastDays"], 7, 1, 16)
-	n, err := collector.CollectLocation(context.WithoutCancel(r.Context()), l.db, location, pastDays, forecastDays)
+	n, err := jobs().CollectLocation(context.WithoutCancel(r.Context()), l.db, location, pastDays, forecastDays)
 	if err != nil {
 		return locUpstream(err)
 	}
@@ -332,7 +332,7 @@ func (l *locRoutes) collect(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (l *locRoutes) collectAll(w http.ResponseWriter, r *http.Request) error {
-	results, err := collector.CollectAll(context.WithoutCancel(r.Context()), l.db)
+	results, err := jobs().CollectAll(context.WithoutCancel(r.Context()), l.db)
 	if err != nil {
 		return err
 	}

@@ -1,0 +1,147 @@
+# Phase 1 runbook — split out collection and alerts
+
+_8 Dec 2026 · status: in progress · design: [mentari-data-collection-design.md](mentari-data-collection-design.md)_
+
+Phase 1 runs collection and alerts as their own processes. The web backend keeps serving users, has no schedulers, and reaches collection and alerts only through their internal HTTP APIs. All three still share one database and one Go module; a separate repo comes later.
+
+## Modes and binaries
+
+One binary, four modes, picked by `MODE`:
+
+| MODE | Runs | Listens on |
+|---|---|---|
+| `all` (default) | Public API + every scheduler. Today's single process; Mentari works unchanged. | `PORT` (4000) |
+| `backend` | Public API only, no schedulers. Jobs go to collector/alerts over HTTP. | `PORT` (4000) |
+| `collector` | Weather, field grid, tides, RAMUS ingest, asset weather, port import + collector API | `COLLECTOR_PORT` (8091) |
+| `alerts` | CAP ingest, notifications, ship alerts, zone checks + alert API | `ALERTS_PORT` (8092) |
+
+```sh
+go run .                    # MODE from env, default all
+go run ./cmd/collector      # same as MODE=collector
+go run ./cmd/alerts         # same as MODE=alerts
+```
+
+### Run the split locally
+
+Three terminals, same `DATABASE_URL` (a `.env` in the working directory is loaded):
+
+```sh
+go run ./cmd/collector                       # :8091, posts webhooks to ALERTS_URL
+go run ./cmd/alerts                          # :8092
+MODE=backend go run .                        # :4000, uses COLLECTOR_URL / ALERTS_URL
+```
+
+Defaults (`http://localhost:8091`, `http://localhost:8092`) fit this layout, so no extra env is needed locally. Quick checks:
+
+```sh
+curl localhost:8091/health; curl localhost:8092/health; curl localhost:4000/health
+curl localhost:4000/ramus/status             # state comes from the collector
+curl -X POST localhost:4000/collect-all      # collector logs the run
+```
+
+**Start order does not matter.** Every mode runs `handlers.Migrate` at startup under a Postgres advisory lock, so processes starting together migrate one at a time.
+
+## Environment per service
+
+`DATABASE_URL` is used by every service (default `postgres://postgres:postgres@localhost:5432/open_meteo`). `MODE` picks the service.
+
+| Service | Variables (default) |
+|---|---|
+| Backend | `PORT` (4000), `CLIENT_ORIGIN` (http://localhost:5173), `CLIENT_DIST` (client/dist), `TILE_CACHE_DIR` (tile-cache), `TILE_USER_AGENT`, `COLLECTOR_URL` (http://localhost:8091), `ALERTS_URL` (http://localhost:8092) |
+| Collector | `COLLECTOR_PORT` (8091), `ALERTS_URL` (webhook target), `COLLECT_INTERVAL_MINUTES` (60), `FIELD_COLLECT_INTERVAL_MINUTES` (180, also tides), `RAMUS_API_URL` (https://api.ramus.asia), `RAMUS_API_TOKEN`, `RAMUS_INTERVAL_MINUTES` (10), `RAMUS_RESOLUTION` (minute), `RAMUS_TIMEZONE` (7), `RAMUS_BACKFILL_HOURS` (24), `RAMUS_MAX_DAYS_PER_RUN` (2), `RAMUS_PAGE_SIZE` (100), `RAMUS_QUOTA_RESERVE` (20), `RAMUS_RETENTION_DAYS` (0), `RAMUS_ASSET_IDS`, `RAMUS_RENAME_ASSETS`, `RAMUS_RENAME_COMPANIES`, `ASSET_WEATHER_INTERVAL_MINUTES` (30), `ASSET_WEATHER_LOOKBACK_HOURS` (48) |
+| Alerts | `ALERTS_PORT` (8092), `CAP_COUNTRIES` (default list, overridden in the app), `CAP_INTERVAL_MINUTES` (10, 0 disables), `CAP_MAX_AGE_HOURS` (72), `CAP_MAX_FETCHES_PER_RUN` (150), `CAP_USER_AGENT`, `SHIP_ALERTS_URL` (empty disables), `SHIP_ALERTS_INTERVAL_SECONDS` (60), `SHIP_ALERTS_CLIENT_MAP` |
+
+`RAMUS_RETENTION_DAYS` now defaults to **0 = keep forever**; a value above 0 still deletes older `ramus_readings` and `asset_weather`. `MODE=all` reads all of the above.
+
+## Internal APIs
+
+No auth, no CORS: **internal network only.** Do not expose 8091/8092.
+
+### Collector (`COLLECTOR_PORT`, 8091)
+
+| Method and path | Response |
+|---|---|
+| `GET /health` | `{ok: true}` (DB reachable) |
+| `GET /status` | `{running, lastUsage, enabled, intervalMinutes, resolution, timezone, retentionDays}` (RAMUS ingest state and the collector's RAMUS settings) |
+| `POST /collect-all` | City weather results, like the public route |
+| `POST /locations/{id}/collect` | Body `{pastDays?, forecastDays?}` → `{rows}` |
+| `POST /field/collect` | Points refreshed per layer |
+| `POST /ramus/sync` | 202 `{started: true}`; 409 if a run is in progress; 400 if no `RAMUS_API_TOKEN` |
+| `GET /field/{type}/{step}/{tx}/{ty}` | One field tile (fetches and stores missing points) |
+| `GET /tides?lat=&lon=` | Tide series |
+| `GET /locations/{id}/tides` | Tide series of a stored location |
+
+After each RAMUS ingest the collector posts `{ALERTS_URL}/events/ramus-ingested` (5 s timeout, best effort: failures are logged, never retried).
+
+### Alerts (`ALERTS_PORT`, 8092)
+
+| Method and path | Response |
+|---|---|
+| `GET /health` | `{ok: true}` |
+| `POST /events/ramus-ingested` | 202 `{started}`; `false` if a zone check is already running |
+| `POST /fences/check` | `{crossings}` (after a zone's watch settings change) |
+| `POST /cap/ingest` | `{results, registerError}` (ingest every feed now) |
+| `POST /cap/request-ingest` | 202 `{requested: true}` (ingest feeds that are due, e.g. new countries) |
+| `POST /notifications/check` | `{created}` |
+| `GET /ship-alerts/state` | `{lastSync, lastError}` |
+| `GET /cap/status` | `{countries, registerError}` |
+
+A lost webhook only delays crossings: the alert service also checks asset zones itself, 1 min after start and then every 10 min.
+
+## Backend in MODE=backend
+
+Implemented by `handlers.RemoteJobs` (`handlers/servicejobs.go`) on top of `internal/svcclient`:
+
+- No schedulers, no `ramus.ApplyRenames`, no port import, no in-process zone hooks.
+- Job routes forward to the services: `/collect-all`, `/locations/{id}/collect`, the initial 7-day collect on `POST /locations`, `/field/collect`, `/ramus/sync` and the `/ramus/status` ingest state and RAMUS settings (`enabled`, `running`, `usage`, `intervalMinutes`, `resolution`, `timezone`, `retentionDays`) go to the collector; `/alerts/ingest`, the follow-up ingest on `PUT /alerts/countries`, the country list on `GET /alerts/countries`, `/notifications/check`, the zone check on `PATCH /geofences/{id}` and the ship-alert sync state on `GET /ship-alerts` go to alerts. The backend needs no `RAMUS_API_TOKEN`: the collector decides (its 400 is passed through).
+- `/field/*` tiles, `/tides` and `/locations/{id}/tides` are reverse-proxied to the collector, since they fetch and write as they read.
+- Reads and user-owned writes (locations, measurements, geofences, rules, notification read state, settings) stay on the database.
+
+In `MODE=all` the same handlers call the jobs in-process (`handlers.LocalJobs`), as before.
+
+### When a service is down or fails
+
+- A service answering non-2xx: the backend answers with the same status and `{"error": <upstream message>}` (e.g. 409 on `/ramus/sync` while a run is in progress).
+- A service unreachable or timing out: **502** `{"error": "collector service: ..."}` / `"alerts service: ..."` on the job routes, and 502 `{"error": "collector service unavailable: ..."}` on the proxied tile and tide routes.
+- Timeouts: 30 s for state reads and triggers (`/status`, `/ramus/sync`, `/cap/request-ingest`, `/cap/status`, `/ship-alerts/state`); 10 min for synchronous jobs (collect-all, location collect, field collect, CAP ingest, notifications check, fence check). Proxied routes have no extra timeout.
+- Degrades instead of failing: `GET /ramus/status` (error logged; `running: false`, `usage: null`, the backend's own RAMUS settings), `GET /ship-alerts` (`lastError` = the error), `GET /alerts/countries` (empty `countries`, `registerError` = the error), `PUT /alerts/countries` (countries saved, request-ingest failure logged), `PATCH /geofences/{id}` (fence check failure logged), `POST /locations` (201 with `collectError`).
+
+## Database roles
+
+[`docs/sql/roles.sql`](../sql/roles.sql) creates `mentari_collection`, `mentari_alerts` and `mentari_backend` (manual, superuser). It is **not wired in**: every service still uses `DATABASE_URL`. To use the roles, give each service its own `DATABASE_URL`.
+
+Migrate needs the table owner, under any of the three roles. Until a `MIGRATE=false` switch exists (follow-up), keep services on the owner role, or migration fails at startup.
+
+## Tests
+
+`go test ./...` needs no database: the remote `Jobs`, the service clients and both internal APIs are tested with `httptest`. `TestPutCountriesRequestsIngest` (handlers) also runs when `JOBS_TEST_DATABASE_URL` points at a disposable database.
+
+## Deploy
+
+No Dockerfile here; it lives in `../open-meteo-app`. To deploy the split, run the same image three times with `MODE=collector`, `MODE=alerts` and `MODE=backend`, one `DATABASE_URL`, and `COLLECTOR_URL` / `ALERTS_URL` pointing at the internal hostnames (e.g. `http://collector:8091`). Only the backend's `PORT` is published. Until then, `MODE=all` (the default) deploys exactly as today.
+
+## Known gaps in Phase 1
+
+- **`GET /history` still collects in the backend.** `handlers/history.go` (user-owned, not changed in Phase 1) fetches Open-Meteo for missing days and upserts `weather_readings` from the backend process. Under `mentari_backend` (SELECT-only on `weather_readings`) this would fail; route it to the collector before wiring the roles.
+- **Other Open-Meteo / register fetches in the backend (read-only, nothing stored):** `/geocode`, `/point`, `/locations/{id}/current` (live, falls back to `weather_readings`) and `/alerts/feeds` (WMO register).
+- **Zone rules still fetch Open-Meteo from alerts.** `zone.RuleHit` → `field.LoadFieldSeries` fetches missing grid points and writes `field_points` from the alert process, with its own rate budget.
+- **Port import writes a user table.** The collector's port import upserts port zones into `geofences`.
+- **`cap.RequestIngest`** works in any mode, but when `CAP_INTERVAL_MINUTES` is 0 the scheduler never sets its context, so on-demand runs use a background context that shutdown does not cancel.
+- **No auth on internal APIs.** Network isolation only; add a shared token or mTLS.
+- **roles.sql not wired**, and Migrate needs the owner (`MIGRATE=false` follow-up).
+- **Same repo and module.** Separate repo later.
+- **No Dockerfile in this repo**, so the three-service deploy is not scripted yet.
+
+## Done when
+
+From the design: _Mentari backend has no schedulers left and reads only through the Read API._
+
+| Part | Status |
+|---|---|
+| Backend has no schedulers (`MODE=backend`) | Done |
+| Collection and alert jobs run as their own processes | Done (`cmd/collector`, `cmd/alerts`) |
+| Backend reaches jobs only through internal APIs | Done (remote `Jobs`, reverse proxy), except `GET /history` (see gaps) |
+| Backend reads collection data only through a Read API | Not started: it still reads the shared tables directly |
+| Read-only DB role for the backend | Script written, not wired |
+| Separate repo and deploy | Not started |
+| `RAMUS_RETENTION_DAYS` = 0 | Done |

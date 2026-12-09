@@ -11,7 +11,6 @@ import (
 
 	"openmeteo-server/internal/config"
 	"openmeteo-server/internal/notify/store"
-	"openmeteo-server/internal/ramus"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/sync/errgroup"
@@ -151,7 +150,7 @@ func (sr *shipAlertsRoutes) list(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	shipAlertsIDs(items)
-	lastSync, lastError := ramus.ShipAlertsState()
+	lastSync, lastError := jobs().ShipAlertsState(r.Context())
 	var source *string
 	if u := config.Get().ShipAlerts.URL; u != "" {
 		source = &u

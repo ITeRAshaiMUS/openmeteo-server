@@ -273,10 +273,8 @@ func (a *fenceAPI) update(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		// Work out who is inside now, so the zone shows it straight away (awaited; failures only logged).
-		if check := geofence.CheckAssetFences; check != nil {
-			if err := check(context.WithoutCancel(r.Context()), a.db); err != nil {
-				log.Printf("[zones] %v", err)
-			}
+		if err := jobs().FencesCheck(context.WithoutCancel(r.Context()), a.db); err != nil {
+			log.Printf("[zones] %v", err)
 		}
 	}
 	writeJSON(w, http.StatusOK, f)

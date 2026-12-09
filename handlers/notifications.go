@@ -283,7 +283,7 @@ func (a *notifAPI) readAll(w http.ResponseWriter, r *http.Request) error {
 
 // POST /notifications/check: run the checks now (e.g. right after a rule is added).
 func (a *notifAPI) check(w http.ResponseWriter, r *http.Request) error {
-	n, err := notify.CheckAll(r.Context(), a.db)
+	n, err := jobs().NotificationsCheck(r.Context(), a.db)
 	if err != nil {
 		return err
 	}

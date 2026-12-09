@@ -24,15 +24,16 @@ type fieldRoutes struct {
 }
 
 // RegisterField registers GET /field/{type}/{step}/{tx}/{ty}, POST /field/collect, GET /field/stats,
-// GET /tides, GET /tides/stats and GET /locations/{id}/tides on mux.
+// GET /tides, GET /tides/stats and GET /locations/{id}/tides on mux. When the Jobs in use proxy to
+// the collector (MODE=backend), the tile and tide reads are served by the collector.
 func RegisterField(mux *http.ServeMux, db *pgxpool.Pool) {
 	f := &fieldRoutes{db: db, loc: &locRoutes{db: db}}
-	mux.HandleFunc("GET /field/{type}/{step}/{tx}/{ty}", handle(f.tile))
+	mux.HandleFunc("GET /field/{type}/{step}/{tx}/{ty}", proxiedToCollector(f.tile))
 	mux.HandleFunc("POST /field/collect", handle(f.collect))
 	mux.HandleFunc("GET /field/stats", handle(f.stats))
-	mux.HandleFunc("GET /tides", handle(f.tides))
+	mux.HandleFunc("GET /tides", proxiedToCollector(f.tides))
 	mux.HandleFunc("GET /tides/stats", handle(f.tideStats))
-	mux.HandleFunc("GET /locations/{id}/tides", handle(f.locationTides))
+	mux.HandleFunc("GET /locations/{id}/tides", proxiedToCollector(f.locationTides))
 }
 
 // fieldUpstream: non-HTTP errors answer 500 {"error": err.message}, like the TS error handler.
@@ -75,7 +76,7 @@ func (f *fieldRoutes) tile(w http.ResponseWriter, r *http.Request) error {
 
 // Collect the wind/wave grid now (normally runs on a schedule).
 func (f *fieldRoutes) collect(w http.ResponseWriter, r *http.Request) error {
-	res, err := field.CollectFields(r.Context(), f.db)
+	res, err := jobs().FieldCollect(r.Context(), f.db)
 	if err != nil {
 		return fieldUpstream(err)
 	}

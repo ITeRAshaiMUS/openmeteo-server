@@ -50,6 +50,14 @@ type AssetWeather struct {
 }
 
 type Config struct {
+	// Mode selects what the process runs: all (default: HTTP + every scheduler), backend (HTTP API
+	// only, no schedulers), collector (collection schedulers + internal API) or alerts.
+	Mode          string
+	CollectorPort string // internal API port of the collector service (MODE=collector)
+	AlertsPort    string // internal API port of the alert service (MODE=alerts)
+	CollectorURL  string // base URL the backend / others use to reach the collector service
+	AlertsURL     string // base URL the collector / backend use to reach the alert service
+
 	Port                        string
 	DatabaseURL                 string
 	CollectIntervalMinutes      float64
@@ -95,6 +103,12 @@ func Load() *Config {
 	}
 
 	C = &Config{
+		Mode:          strings.ToLower(strings.TrimSpace(str("MODE", "all"))),
+		CollectorPort: str("COLLECTOR_PORT", "8091"),
+		AlertsPort:    str("ALERTS_PORT", "8092"),
+		CollectorURL:  strings.TrimRight(str("COLLECTOR_URL", "http://localhost:8091"), "/"),
+		AlertsURL:     strings.TrimRight(str("ALERTS_URL", "http://localhost:8092"), "/"),
+
 		Port:                        str("PORT", "4000"),
 		DatabaseURL:                 str("DATABASE_URL", "postgres://postgres:postgres@localhost:5432/open_meteo"),
 		CollectIntervalMinutes:      num("COLLECT_INTERVAL_MINUTES", 60),
@@ -117,7 +131,7 @@ func Load() *Config {
 			MaxDaysPerRun:   num("RAMUS_MAX_DAYS_PER_RUN", 2),
 			PageSize:        int(num("RAMUS_PAGE_SIZE", 100)),
 			QuotaReserve:    num("RAMUS_QUOTA_RESERVE", 20),
-			RetentionDays:   num("RAMUS_RETENTION_DAYS", 90),
+			RetentionDays:   num("RAMUS_RETENTION_DAYS", 0), // 0 = keep forever; > 0 deletes older readings
 			AssetIDs:        list(os.Getenv("RAMUS_ASSET_IDS"), false),
 			RenameAssets:    ParseRenames(os.Getenv("RAMUS_RENAME_ASSETS")),
 			RenameCompanies: ParseRenames(os.Getenv("RAMUS_RENAME_COMPANIES")),

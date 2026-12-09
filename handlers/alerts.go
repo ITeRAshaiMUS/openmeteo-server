@@ -4,6 +4,7 @@ package handlers
 
 import (
 	"context"
+	"log"
 	"math"
 	"net/http"
 	"net/url"
@@ -141,7 +142,7 @@ func (a *alertsAPI) countries(w http.ResponseWriter, r *http.Request) error {
 	var selected []string
 	g, ctx := errgroup.WithContext(r.Context())
 	g.Go(func() error {
-		countries, registerError = cap.AvailableCountries(ctx)
+		countries, registerError = jobs().CapAvailableCountries(ctx)
 		return nil
 	})
 	g.Go(func() (err error) {
@@ -182,7 +183,7 @@ func (a *alertsAPI) saveCountries(w http.ResponseWriter, r *http.Request) error 
 		return badRequest("countries must be an array of ISO-3 codes")
 	}
 
-	countries, _ := cap.AvailableCountries(r.Context())
+	countries, _ := jobs().CapAvailableCountries(r.Context())
 	known := map[string]bool{}
 	for _, c := range countries {
 		known[c.Code] = true
@@ -200,7 +201,9 @@ func (a *alertsAPI) saveCountries(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		return err
 	}
-	cap.RequestIngest(a.db)
+	if err := jobs().CapRequestIngest(r.Context(), a.db); err != nil {
+		log.Printf("[cap] request ingest: %v", err) // the countries are saved; the scheduler catches up
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"selected": selected})
 	return nil
 }
@@ -208,7 +211,7 @@ func (a *alertsAPI) saveCountries(w http.ResponseWriter, r *http.Request) error 
 // POST /alerts/ingest: run the ingester now (all feeds, ignoring poll intervals).
 func (a *alertsAPI) ingest(w http.ResponseWriter, r *http.Request) error {
 	// Like the TS, the run finishes even if the client goes away.
-	res, err := cap.RunNow(context.WithoutCancel(r.Context()), a.db)
+	res, err := jobs().CapIngest(context.WithoutCancel(r.Context()), a.db)
 	if err != nil {
 		return err
 	}
