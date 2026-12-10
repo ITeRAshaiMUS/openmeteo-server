@@ -36,6 +36,7 @@ func New(r readstore.Reader) http.Handler {
 	registerPorts(mux, r)
 	registerStats(mux, r)
 	registerDatalog(mux, r)
+	registerEta(mux, r)
 	return mux
 }
 

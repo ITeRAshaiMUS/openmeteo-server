@@ -26,6 +26,7 @@ type Reader interface {
 	PortReader
 	StatsReader
 	DatalogReader
+	EtaReader
 }
 
 // Store is the database-backed Reader.
