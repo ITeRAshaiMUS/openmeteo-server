@@ -108,10 +108,12 @@ func Load() *Config {
 		cacheDir = str("TILE_CACHE_DIR", "tile-cache")
 	}
 
+	mode := strings.ToLower(strings.TrimSpace(str("MODE", "all")))
+
 	C = &Config{
-		Mode:          strings.ToLower(strings.TrimSpace(str("MODE", "all"))),
-		CollectorPort: str("COLLECTOR_PORT", "8091"),
-		AlertsPort:    str("ALERTS_PORT", "8092"),
+		Mode:          mode,
+		CollectorPort: servicePort(mode, "collector", "COLLECTOR_PORT", "8091"),
+		AlertsPort:    servicePort(mode, "alerts", "ALERTS_PORT", "8092"),
 		CollectorURL:  strings.TrimRight(str("COLLECTOR_URL", "http://localhost:8091"), "/"),
 		AlertsURL:     strings.TrimRight(str("ALERTS_URL", "http://localhost:8092"), "/"),
 		InternalToken: strings.TrimSpace(os.Getenv("INTERNAL_TOKEN")),
@@ -175,6 +177,21 @@ func ParseRenames(value string) []Rename {
 		}
 	}
 	return out
+}
+
+// servicePort is the listen port of an internal service: its own variable (COLLECTOR_PORT /
+// ALERTS_PORT) when set; else, when MODE names that service, PORT (so a platform that injects
+// PORT, like Railway, needs nothing extra); else def. MODE=all and MODE=backend keep PORT for the
+// public API. cmd/collector and cmd/alerts leave MODE alone, so they keep 8091/8092 locally even
+// when .env sets PORT.
+func servicePort(mode, service, key, def string) string {
+	if v := str(key, ""); v != "" {
+		return v
+	}
+	if mode == service {
+		return str("PORT", def)
+	}
+	return def
 }
 
 // str mirrors `process.env.X ?? def`: an unset variable gives the default, but so does an empty one

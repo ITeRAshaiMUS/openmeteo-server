@@ -6,6 +6,9 @@
 //   - *svcclient.Collector calls that Read API over HTTP (MODE=backend), so the backend reads
 //     collection data without touching the collection tables.
 //
+// The alert service's reads are a separate interface, AlertReader (alerts.go), implemented by the
+// same two types (MODE=alerts picks the HTTP one through internal/alertsrc).
+//
 // Results are plain JSON values (rows as map[string]any with times already as ISO strings, or the
 // typed structs in each domain file), so they arrive through the Read API unchanged.
 package readstore

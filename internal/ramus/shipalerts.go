@@ -24,12 +24,13 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/sync/errgroup"
 
+	"openmeteo-server/internal/alertsrc"
 	"openmeteo-server/internal/config"
 	"openmeteo-server/internal/notify/store"
+	"openmeteo-server/internal/readstore"
 	"openmeteo-server/internal/sched"
 )
 
@@ -70,11 +71,8 @@ func saNorm(s string) string {
 	return b.String()
 }
 
-type saAssetName struct {
-	assetID string
-	name    *string
-	display *string
-}
+// saAssetName is one asset's ids and names (ramus_assets joined with ramus_assets_v).
+type saAssetName = readstore.AssetIdentity
 
 func saDeref(s *string) string {
 	if s == nil {
@@ -88,19 +86,19 @@ func saDeref(s *string) string {
 func saClientMap(rows []saAssetName, extra []config.Rename) map[string]string {
 	m := map[string]string{}
 	for _, r := range rows {
-		if r.name != nil && *r.name != "" {
-			m[saNorm(*r.name)] = r.assetID
+		if r.Name != nil && *r.Name != "" {
+			m[saNorm(*r.Name)] = r.AssetID
 		}
-		if r.display != nil && *r.display != "" {
-			m[saNorm(*r.display)] = r.assetID
+		if r.Display != nil && *r.Display != "" {
+			m[saNorm(*r.Display)] = r.AssetID
 		}
 	}
 	for _, c := range extra {
 		target := c.To
 		id := target
 		for _, r := range rows {
-			if r.assetID == target || saNorm(saDeref(r.name)) == saNorm(target) || saNorm(saDeref(r.display)) == saNorm(target) {
-				id = r.assetID
+			if r.AssetID == target || saNorm(saDeref(r.Name)) == saNorm(target) || saNorm(saDeref(r.Display)) == saNorm(target) {
+				id = r.AssetID
 				break
 			}
 		}
@@ -109,20 +107,39 @@ func saClientMap(rows []saAssetName, extra []config.Rename) map[string]string {
 	return m
 }
 
-func saClientToAsset(ctx context.Context, db *pgxpool.Pool) (map[string]string, error) {
-	rows, err := db.Query(ctx, `SELECT a.asset_id, a.name, v.name AS display FROM ramus_assets a JOIN ramus_assets_v v USING (asset_id)`)
+// saClientToAsset reads the asset names and builds the clientId → asset_id map; the names are
+// returned too, for the notification titles.
+func saClientToAsset(ctx context.Context, ar readstore.AlertReader) (map[string]string, []saAssetName, error) {
+	list, err := ar.AssetIdentities(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (saAssetName, error) {
-		var r saAssetName
-		err := row.Scan(&r.assetID, &r.name, &r.display)
-		return r, err
-	})
+	return saClientMap(list, config.Get().ShipAlerts.ClientMap), list, nil
+}
+
+// saWhere is the notification title and position of a ship alert: the asset's display name
+// (else the ship's client id) and its latest gps fix (nil when the ship has no asset or no fix).
+func saWhere(ctx context.Context, ar readstore.AlertReader, names []saAssetName, assetID *string, clientID string) (title string, lat, lon *float64, err error) {
+	title = clientID
+	if assetID == nil {
+		return title, nil, nil, nil
+	}
+	for _, n := range names {
+		if n.AssetID == *assetID {
+			if n.Display != nil {
+				title = *n.Display
+			}
+			break
+		}
+	}
+	fixes, err := ar.GPSFixes(ctx, *assetID, nil)
 	if err != nil {
-		return nil, err
+		return "", nil, nil, err
 	}
-	return saClientMap(list, config.Get().ShipAlerts.ClientMap), nil
+	if len(fixes) > 0 {
+		lat, lon = fixes[0].Lat, fixes[0].Lon
+	}
+	return title, lat, lon, nil
 }
 
 var saHTTP = &http.Client{}
@@ -317,7 +334,8 @@ func saSync(ctx context.Context, db *pgxpool.Pool, filter store.ShipAlertFilter)
 		}
 	}
 	all := saMerge(recent, firing, older)
-	assets, err := saClientToAsset(ctx, db)
+	ar := alertsrc.For(db)
+	assets, names, err := saClientToAsset(ctx, ar)
 	if err != nil {
 		return 0, err
 	}
@@ -343,20 +361,9 @@ func saSync(ctx context.Context, db *pgxpool.Pool, filter store.ShipAlertFilter)
 			continue
 		}
 
-		var name *string
-		var lat, lon *float64
-		err = db.QueryRow(ctx,
-			`SELECT COALESCE(v.name, $2) AS name, (g.data->>'latitude')::float8 AS lat, (g.data->>'longitude')::float8 AS lon
-			 FROM (SELECT 1) one
-			 LEFT JOIN ramus_assets_v v ON v.asset_id = $1
-			 LEFT JOIN LATERAL (SELECT data FROM ramus_readings r WHERE r.asset_id = $1 AND r.section = 'gps' ORDER BY time DESC LIMIT 1) g ON true`,
-			assetID, a.ClientID).Scan(&name, &lat, &lon)
+		title, lat, lon, err := saWhere(ctx, ar, names, assetID, a.ClientID)
 		if err != nil {
 			return made, err
-		}
-		title := a.ClientID
-		if name != nil {
-			title = *name
 		}
 		level := strings.ToUpper(a.Level)
 		body := level + " · " + strings.ToLower(strings.ReplaceAll(a.AlertKey, "_", " ")) + " · sent by the ship"

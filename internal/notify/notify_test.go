@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"openmeteo-server/internal/geo"
+	"openmeteo-server/internal/readstore"
 )
 
 // testdata/ts_gold.json was produced under node from the original notifications.ts (describeRule) and
@@ -86,17 +87,51 @@ func TestDescribeRuleGolden(t *testing.T) {
 	}
 }
 
-func TestCitySQL(t *testing.T) {
-	s := citySQL("wind_speed_10m", "<=")
-	for _, want := range []string{"MIN(w.wind_speed_10m) AS peak", "ORDER BY w.wind_speed_10m ASC", "AND w.wind_speed_10m <= $3"} {
-		if !strings.Contains(s, want) {
-			t.Errorf("missing %q", want)
+// The Read API only scans the columns of readstore.PeakMetrics: it must stay the city METRICS.
+func TestMetricsMatchPeakMetrics(t *testing.T) {
+	for m := range Metrics {
+		if err := readstore.CheckPeakQuery(readstore.PeakQuery{Metric: m, Op: ">="}); err != nil {
+			t.Errorf("city metric %s: %v", m, err)
 		}
 	}
-	s = citySQL("thunderstorm", "<=")
-	for _, want := range []string{"MAX(w.weather_code) AS peak", "ORDER BY w.weather_code ASC", "AND w.weather_code >= 95"} {
-		if !strings.Contains(s, want) {
-			t.Errorf("storm missing %q", want)
+	for m := range readstore.PeakMetrics {
+		if _, ok := Metrics[m]; !ok {
+			t.Errorf("readstore.PeakMetrics has %s, notify.Metrics does not", m)
 		}
+	}
+}
+
+func TestCityPeakQuery(t *testing.T) {
+	now := time.Date(2026, 12, 10, 7, 42, 13, 500, time.UTC)
+	q := cityPeakQuery(Rule{Metric: "wind_speed_10m", Op: ">=", Threshold: 40, HoursAhead: 24}, []int{3, 1}, now)
+	if q.Metric != "wind_speed_10m" || q.Op != ">=" || q.Threshold != 40 || len(q.LocationIDs) != 2 ||
+		!q.From.Equal(time.Date(2026, 12, 10, 7, 0, 0, 0, time.UTC)) || !q.To.Equal(now.Add(24*time.Hour)) {
+		t.Fatalf("query %+v", q)
+	}
+	// An India-style zone (+05:30) still truncates to the UTC hour, as date_trunc does in a UTC session.
+	ist := time.FixedZone("IST", 5*3600+1800)
+	if q := cityPeakQuery(Rule{Op: "<="}, nil, now.In(ist)); !q.From.Equal(time.Date(2026, 12, 10, 7, 0, 0, 0, time.UTC)) || q.Op != "<=" {
+		t.Fatalf("from %v op %s", q.From, q.Op)
+	}
+}
+
+func TestCityRuleBody(t *testing.T) {
+	first := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	peakAt := first.Add(3 * time.Hour)
+	peak := 47.26
+	when := func(d time.Time) string { return WeekdayTime(d, time.UTC) }
+	r := Rule{Scope: "cities", Metric: "wind_speed_10m", Op: ">=", Threshold: 40}
+	got := cityRuleBody(r, readstore.WeatherPeak{First: &first, Peak: &peak, PeakTime: &peakAt}, time.UTC)
+	if want := "Wind ≥ 40 km/h from " + when(first) + " · peak 47.3 km/h at " + when(peakAt); got != want {
+		t.Errorf("body %q, want %q", got, want)
+	}
+	r = Rule{Scope: "cities", Metric: "temperature_2m", Op: "<=", Threshold: 5}
+	if got, want := cityRuleBody(r, readstore.WeatherPeak{First: &first}, time.UTC),
+		"Temperature ≤ 5 °C from "+when(first)+" · lowest ? °C"; got != want {
+		t.Errorf("body %q, want %q", got, want)
+	}
+	r = Rule{Scope: "cities", Metric: "thunderstorm", Op: ">="}
+	if got := cityRuleBody(r, readstore.WeatherPeak{First: &first, Peak: &peak}, time.UTC); got != "Thunderstorm forecast from "+when(first) {
+		t.Errorf("storm body %q", got)
 	}
 }

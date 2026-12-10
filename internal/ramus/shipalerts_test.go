@@ -19,10 +19,10 @@ func TestSaNorm(t *testing.T) {
 func TestSaClientMap(t *testing.T) {
 	s := func(v string) *string { return &v }
 	rows := []saAssetName{
-		{"1", s("Citra 55"), s("Citra 55")},
-		{"2", s("MV Old"), s("Megawati 114")},
-		{"3", nil, nil},
-		{"4", s(""), s("Kapal Empat")},
+		{AssetID: "1", Name: s("Citra 55"), Display: s("Citra 55")},
+		{AssetID: "2", Name: s("MV Old"), Display: s("Megawati 114")},
+		{AssetID: "3", Name: nil, Display: nil},
+		{AssetID: "4", Name: s(""), Display: s("Kapal Empat")},
 	}
 	m := saClientMap(rows, []config.Rename{{From: "mw-114", To: "megawati114"}, {From: "X1", To: "3"}, {From: "Ghost", To: "nowhere"}})
 	want := map[string]string{"citra55": "1", "mvold": "2", "megawati114": "2", "kapalempat": "4", "mw114": "2", "x1": "3", "ghost": "nowhere"}

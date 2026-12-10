@@ -1,0 +1,14 @@
+.claude/worktrees/
+# Build output
+/server
+/ports-import
+*.test
+*.out
+
+# Local config and runtime data
+.env
+.env.*
+!.env.example
+client/dist
+tile-cache/
+.claude/worktrees/

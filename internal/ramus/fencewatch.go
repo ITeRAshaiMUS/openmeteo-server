@@ -19,10 +19,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"openmeteo-server/internal/alertsrc"
 	"openmeteo-server/internal/config"
 	"openmeteo-server/internal/geo"
 	"openmeteo-server/internal/geofence"
 	"openmeteo-server/internal/notify/store"
+	"openmeteo-server/internal/readstore"
 )
 
 type fwState struct {
@@ -80,6 +82,38 @@ func fwCrossingBody(fix fwFix, tz int) string {
 	return body
 }
 
+type fwAsset struct{ id, name string }
+
+// fwAssets lists every asset with its display name (COALESCE(display, asset_id)).
+func fwAssets(ctx context.Context, ar readstore.AlertReader) ([]fwAsset, error) {
+	ids, err := ar.AssetIdentities(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]fwAsset, len(ids))
+	for i, a := range ids {
+		out[i] = fwAsset{id: a.AssetID, name: a.AssetID}
+		if a.Display != nil {
+			out[i].name = *a.Display
+		}
+	}
+	return out, nil
+}
+
+// fwFixes loads an asset's gps fixes (see readstore.AlertReader.GPSFixes) with times truncated to
+// milliseconds, so the local and the Read API paths compare and store the same instants.
+func fwFixes(ctx context.Context, ar readstore.AlertReader, assetID string, since *time.Time) ([]fwFix, error) {
+	list, err := ar.GPSFixes(ctx, assetID, since)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]fwFix, len(list))
+	for i, f := range list {
+		out[i] = fwFix{time: fwMS(f.Time), lat: f.Lat, lon: f.Lon, speed: f.Speed, heading: f.Heading}
+	}
+	return out, nil
+}
+
 // CheckAssetFences is checkAssetFences: check all watched zones; returns how many crossings were
 // announced. A call while a check is running returns 0 straight away.
 func CheckAssetFences(ctx context.Context, db *pgxpool.Pool) (int, error) {
@@ -95,20 +129,12 @@ func CheckAssetFences(ctx context.Context, db *pgxpool.Pool) (int, error) {
 	if len(fences) == 0 {
 		return 0, nil
 	}
-	type asset struct{ id, name string }
-	rows, err := db.Query(ctx, `SELECT asset_id, COALESCE(name, asset_id) AS name FROM ramus_assets_v`)
+	ar := alertsrc.For(db)
+	assets, err := fwAssets(ctx, ar)
 	if err != nil {
 		return 0, err
 	}
-	assets, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (asset, error) {
-		var a asset
-		err := row.Scan(&a.id, &a.name)
-		return a, err
-	})
-	if err != nil {
-		return 0, err
-	}
-	rows, err = db.Query(ctx, `SELECT asset_id, fence_id, inside, since, last_time FROM asset_fence_state`)
+	rows, err := db.Query(ctx, `SELECT asset_id, fence_id, inside, since, last_time FROM asset_fence_state`)
 	if err != nil {
 		return 0, err
 	}
@@ -130,29 +156,7 @@ func CheckAssetFences(ctx context.Context, db *pgxpool.Pool) (int, error) {
 	announced := 0
 
 	// New fixes since the oldest checkpoint (or just the latest fix when starting).
-	query := func(assetID string, since *time.Time) ([]fwFix, error) {
-		order := "DESC LIMIT 1"
-		if since != nil {
-			order = "ASC LIMIT 20000"
-		}
-		rows, err := db.Query(ctx,
-			`SELECT time, (data->>'latitude')::float8 AS lat, (data->>'longitude')::float8 AS lon,
-			        (data->>'speed')::float8 AS speed, (data->>'heading')::float8 AS heading
-			 FROM ramus_readings
-			 WHERE asset_id = $1 AND section = 'gps' AND data ? 'latitude' AND data ? 'longitude'
-			   AND ($2::timestamptz IS NULL OR time > $2)
-			 ORDER BY time `+order,
-			assetID, since)
-		if err != nil {
-			return nil, err
-		}
-		return pgx.CollectRows(rows, func(row pgx.CollectableRow) (fwFix, error) {
-			var f fwFix
-			err := row.Scan(&f.time, &f.lat, &f.lon, &f.speed, &f.heading)
-			f.time = fwMS(f.time)
-			return f, err
-		})
-	}
+	query := func(assetID string, since *time.Time) ([]fwFix, error) { return fwFixes(ctx, ar, assetID, since) }
 
 	for _, a := range assets {
 		var watching []geofence.Fence

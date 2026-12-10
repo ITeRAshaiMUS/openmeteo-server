@@ -81,14 +81,14 @@ func TestRuleHitNoDataAndThunderstorm(t *testing.T) {
 	now = func() time.Time { return fixed }
 	hour := math.Floor(1_700_000_000/3600) * 3600
 	var asked field.SeriesType
-	loadSeries = func(_ context.Context, _ *pgxpool.Pool, t field.SeriesType, pts []field.Point) ([]field.PointSeries, error) {
+	SetSeriesLoader(func(_ context.Context, _ *pgxpool.Pool, t field.SeriesType, pts []field.Point) ([]field.PointSeries, error) {
 		asked = t
 		if t == field.Waves {
 			return []field.PointSeries{}, nil
 		}
 		return []field.PointSeries{{Lat: pts[0].Lat, Lon: pts[0].Lon, Start: hour, Values: []*float64{fp(3), fp(96), fp(80)}}}, nil
-	}
-	defer func() { loadSeries = field.LoadFieldSeries }()
+	})
+	defer SetSeriesLoader(field.LoadFieldSeries)
 	r := 5.0
 	f := geo.Shape{Kind: "circle", Points: []geo.LatLon{{-6.1, 106.8}}, RadiusKm: &r}
 	if _, noData, err := RuleHit(context.Background(), nil, f, "wave_height", ">=", 1, 24); err != nil || !noData {
