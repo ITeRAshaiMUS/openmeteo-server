@@ -24,6 +24,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"time"
@@ -99,6 +100,10 @@ func StatusHandler(s State) http.HandlerFunc {
 	}
 }
 
+// fieldSeriesMaxPoints bounds one POST /field/series request (a zone rule sends at most
+// zone.MaxPoints), so a bad caller cannot start thousands of Open-Meteo fetches.
+const fieldSeriesMaxPoints = 1000
+
 // FieldSeriesHandler answers POST /field/series: body {"type": series, "points": [{lat, lon}]} →
 // the stored hourly series of those grid points (load fetches missing ones from Open-Meteo and
 // stores them in field_points). 400 on a bad body or an unknown type.
@@ -108,8 +113,12 @@ func FieldSeriesHandler(load func(ctx context.Context, t field.SeriesType, point
 			Type   string        `json:"type"`
 			Points []field.Point `json:"points"`
 		}
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			return &handlers.HTTPError{Status: http.StatusBadRequest, Message: "Invalid JSON body: " + err.Error()}
+		}
+		if len(body.Points) > fieldSeriesMaxPoints {
+			return &handlers.HTTPError{Status: http.StatusBadRequest, Message: fmt.Sprintf("too many points: %d (max %d)", len(body.Points), fieldSeriesMaxPoints)}
 		}
 		if !field.KnownSeries(body.Type) {
 			return &handlers.HTTPError{Status: http.StatusBadRequest, Message: "unknown series type: " + body.Type}

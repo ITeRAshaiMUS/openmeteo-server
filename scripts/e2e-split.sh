@@ -26,8 +26,12 @@ fi
 [[ -n "${RAMUS_API_TOKEN:-}" ]] || die "RAMUS_API_TOKEN is not set (export it or put it in .env)"
 [[ -n "${E2E_DATABASE_URL:-}" ]] || die "E2E_DATABASE_URL is not set (a disposable database whose name contains test or e2e)"
 
-db_path=${E2E_DATABASE_URL%%\?*}
-db_name=${db_path##*/}
+# postgres://user:pass@host:port/dbname[?params]: the database name must be given explicitly.
+if [[ ${E2E_DATABASE_URL%%\?*} =~ ^postgres(ql)?://[^/]+/([^/]+)$ ]]; then
+	db_name=${BASH_REMATCH[2]}
+else
+	die "E2E_DATABASE_URL must be postgres://.../<dbname> with an explicit database name"
+fi
 case "${db_name,,}" in
 	*test* | *e2e*) ;;
 	*) die "refusing database \"$db_name\": its name must contain test or e2e" ;;

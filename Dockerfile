@@ -54,7 +54,10 @@ RUN --mount=type=secret,id=CLIENT_GIT_TOKEN \
       auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$token" | base64 | tr -d '\n')"; \
     fi; \
     git init -q /src; cd /src; \
-    git -c http.extraHeader="$auth" fetch -q --depth 1 "$CLIENT_REPO" "$CLIENT_REF"; \
+    if [ -n "$auth" ]; then \
+      export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0="$auth"; \
+    fi; \
+    git fetch -q --depth 1 "$CLIENT_REPO" "$CLIENT_REF"; \
     git checkout -q FETCH_HEAD; \
     echo "client: $CLIENT_REPO $CLIENT_REF $(git rev-parse HEAD)"; \
     rm -rf .git
