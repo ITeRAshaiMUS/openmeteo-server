@@ -1,0 +1,32 @@
+OK
+Content-Type: application/json
+
+[
+  {
+    "group": "PT Laut Jaya",
+    "id": "a1",
+    "lastTime": "2026-11-20T11:50:00.000Z",
+    "lat": -6.029,
+    "lon": 107.51,
+    "name": "KM Satu",
+    "subtitle": "vessel"
+  },
+  {
+    "group": "PT Laut Jaya",
+    "id": "a2",
+    "lastTime": "2026-11-20T03:20:00.000Z",
+    "lat": -5.5,
+    "lon": 106,
+    "name": "TB Dua Baru",
+    "subtitle": "vessel"
+  },
+  {
+    "group": null,
+    "id": "a3",
+    "lastTime": null,
+    "lat": null,
+    "lon": null,
+    "name": "a3",
+    "subtitle": null
+  }
+]

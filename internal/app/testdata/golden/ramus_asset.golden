@@ -1,0 +1,88 @@
+OK
+Content-Type: application/json
+
+{
+  "active": true,
+  "asset_category": "tug",
+  "asset_id": "a1",
+  "asset_type": "vessel",
+  "company_id": "c1",
+  "company_name": "PT Laut Jaya",
+  "created_at": "2026-01-01T00:00:00.000Z",
+  "device_count": 2,
+  "devices": [
+    {
+      "asset_id": "a1",
+      "asset_name": "KM Satu",
+      "created_at": "2026-01-01T00:00:00.000Z",
+      "description": "main",
+      "device_id": "d2",
+      "device_type_id": "t2",
+      "device_type_name": "flowmeter",
+      "metadata": null,
+      "name": "Flowmeter",
+      "status": "online",
+      "synced_at": "2026-11-20T00:00:00.000Z",
+      "unique_id": "u2",
+      "updated_at": null
+    },
+    {
+      "asset_id": "a1",
+      "asset_name": "KM Satu",
+      "created_at": "2026-01-01T00:00:00.000Z",
+      "description": null,
+      "device_id": "d1",
+      "device_type_id": "t1",
+      "device_type_name": "gateway",
+      "metadata": {
+        "fw": "1.2"
+      },
+      "name": "Gateway",
+      "status": "online",
+      "synced_at": "2026-11-20T00:00:00.000Z",
+      "unique_id": "u1",
+      "updated_at": null
+    }
+  ],
+  "latest": [
+    {
+      "data": {
+        "altitude": null,
+        "latitude": -6.029,
+        "longitude": 107.51,
+        "speed": 8.5
+      },
+      "section": "gps",
+      "time": "2026-11-20T11:50:00.000Z"
+    },
+    {
+      "data": {
+        "rpm": 923,
+        "running": false
+      },
+      "section": "rpm",
+      "time": "2026-11-20T11:30:00.000Z"
+    }
+  ],
+  "metadata": {
+    "imo": "123"
+  },
+  "name": "KM Satu",
+  "sections": [
+    {
+      "first": "2026-11-20T00:00:00.000Z",
+      "last": "2026-11-20T11:50:00.000Z",
+      "rows": 72,
+      "section": "gps"
+    },
+    {
+      "first": "2026-11-20T00:00:00.000Z",
+      "last": "2026-11-20T11:30:00.000Z",
+      "rows": 24,
+      "section": "rpm"
+    }
+  ],
+  "status": "online",
+  "synced_at": "2026-11-20T00:00:00.000Z",
+  "updated_at": "2026-11-01T00:00:00.000Z"
+}

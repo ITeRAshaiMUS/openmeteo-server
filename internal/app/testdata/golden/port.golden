@@ -1,0 +1,55 @@
+OK
+Content-Type: application/json
+
+{
+  "category": "port",
+  "country": "IDN",
+  "fence_id": 1,
+  "gfw": {
+    "cell_count": 12,
+    "cells": [
+      {
+        "lat": -6.1,
+        "lon": 106.88
+      }
+    ],
+    "label": "TANJUNG PRIOK"
+  },
+  "id": 1,
+  "imported_at": "2026-11-01T00:00:00.000Z",
+  "key": "gfw:IDN:TANJUNG PRIOK::0",
+  "lat": -6.1,
+  "listed": true,
+  "locode": "IDTPP",
+  "locode_match": "wpi",
+  "locode_name": "Tanjung Priok",
+  "lon": 106.88,
+  "name": "Tanjung Priok",
+  "source": "gfw-public",
+  "wpi": {
+    "Harbor Size": "L",
+    "Harbor Type": "CN",
+    "Max Vessel Length (m)": "300",
+    "Repairs": "A"
+  },
+  "wpi_match": "name",
+  "wpi_name": "TANJUNG PRIOK",
+  "wpi_number": 51190,
+  "wpi_summary": [
+    {
+      "group": "Harbour",
+      "label": "Harbour size",
+      "value": "Large"
+    },
+    {
+      "group": "Harbour",
+      "label": "Harbour type",
+      "value": "CN"
+    },
+    {
+      "group": "Services",
+      "label": "Repairs",
+      "value": "A"
+    }
+  ]
+}

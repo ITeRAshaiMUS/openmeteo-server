@@ -444,8 +444,29 @@ func MustDBPool(ctx context.Context) *pgxpool.Pool {
 	return db
 }
 
+// migrateLockKey is the pg_advisory_lock key that serialises Migrate across processes
+// (backend, collector and alerts may start at the same time against one database).
+const migrateLockKey int64 = 0x6d656e7461726931 // "mentari1"
+
 // Migrate creates / updates the schema (idempotent; same DDL as server/src/db.ts migrate()).
+// It holds a session-level advisory lock on one dedicated connection while the DDL runs, so
+// several processes starting together don't run it concurrently.
 func Migrate(ctx context.Context, db *pgxpool.Pool) error {
-	_, err := db.Exec(ctx, schema)
+	conn, err := db.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, migrateLockKey); err != nil {
+		return err
+	}
+	defer func() {
+		// Unlock even if ctx was cancelled meanwhile; if this fails the lock goes with the session.
+		if _, err := conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock($1)`, migrateLockKey); err != nil {
+			log.Printf("migrate: advisory unlock: %v", err)
+			conn.Conn().Close(context.Background()) // drop the session so the lock is released
+		}
+	}()
+	_, err = conn.Exec(ctx, schema)
 	return err
 }

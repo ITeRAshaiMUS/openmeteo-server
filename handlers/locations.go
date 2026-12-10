@@ -18,6 +18,7 @@ import (
 
 	"openmeteo-server/internal/collector"
 	"openmeteo-server/internal/openmeteo"
+	"openmeteo-server/internal/readstore"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/sync/errgroup"
@@ -229,19 +230,43 @@ func (l *locRoutes) geocode(w http.ResponseWriter, r *http.Request) error {
 // --- Locations ---
 
 func (l *locRoutes) list(w http.ResponseWriter, r *http.Request) error {
-	rows, err := queryMaps(r.Context(), l.db, `
-    SELECT l.*,
-           COUNT(r.time)::int AS reading_count,
-           MAX(r.fetched_at)  AS last_fetched_at
-    FROM locations l
-    LEFT JOIN weather_readings r ON r.location_id = l.id
-    GROUP BY l.id
-    ORDER BY l.name`)
+	rows, err := queryMaps(r.Context(), l.db, `SELECT * FROM locations ORDER BY name`)
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, rows)
+	// The reading counts come from the collector; without them the list still shows, with nulls.
+	summary, err := readerFor(l.db).WeatherSummary(r.Context())
+	if err != nil {
+		log.Printf("locations: reading summary: %v", err)
+		summary = nil
+	}
+	writeJSON(w, http.StatusOK, mergeLocationSummary(rows, summary))
 	return nil
+}
+
+// mergeLocationSummary adds reading_count and last_fetched_at to each locations row: 0 and null
+// for a location without readings, both null when summary is nil (the summary failed).
+func mergeLocationSummary(rows []map[string]any, summary []readstore.WeatherSummary) []map[string]any {
+	byID := make(map[int]readstore.WeatherSummary, len(summary))
+	for _, s := range summary {
+		byID[s.LocationID] = s
+	}
+	for _, row := range rows {
+		if summary == nil {
+			row["reading_count"], row["last_fetched_at"] = nil, nil
+			continue
+		}
+		s := byID[locRowID(row)]
+		row["reading_count"] = s.ReadingCount
+		row["last_fetched_at"] = s.LastFetchedAt
+	}
+	return rows
+}
+
+// locRowID is the id of a locations row.
+func locRowID(row map[string]any) int {
+	id, _ := row["id"].(int32) // SERIAL
+	return int(id)
 }
 
 func (l *locRoutes) create(w http.ResponseWriter, r *http.Request) error {
@@ -284,7 +309,7 @@ func (l *locRoutes) create(w http.ResponseWriter, r *http.Request) error {
 	// Seed the new location with a week of history plus the forecast.
 	var collected int64
 	var collectError *string
-	if n, err := collector.CollectLocation(ctx, l.db, location, 7, 7); err != nil {
+	if n, err := jobs().CollectLocation(ctx, l.db, location, 7, 7); err != nil {
 		msg := err.Error()
 		collectError = &msg
 	} else {
@@ -323,7 +348,7 @@ func (l *locRoutes) collect(w http.ResponseWriter, r *http.Request) error {
 	}
 	pastDays := toIntAny(body["pastDays"], 1, 0, 92)
 	forecastDays := toIntAny(body["forecastDays"], 7, 1, 16)
-	n, err := collector.CollectLocation(context.WithoutCancel(r.Context()), l.db, location, pastDays, forecastDays)
+	n, err := jobs().CollectLocation(context.WithoutCancel(r.Context()), l.db, location, pastDays, forecastDays)
 	if err != nil {
 		return locUpstream(err)
 	}
@@ -332,7 +357,7 @@ func (l *locRoutes) collect(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (l *locRoutes) collectAll(w http.ResponseWriter, r *http.Request) error {
-	results, err := collector.CollectAll(context.WithoutCancel(r.Context()), l.db)
+	results, err := jobs().CollectAll(context.WithoutCancel(r.Context()), l.db)
 	if err != nil {
 		return err
 	}
@@ -345,9 +370,7 @@ func (l *locRoutes) runs(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	rows, err := queryMaps(r.Context(), l.db,
-		`SELECT * FROM collection_runs WHERE location_id = $1 ORDER BY started_at DESC LIMIT 20`,
-		location.ID)
+	rows, err := readerFor(l.db).CollectionRuns(r.Context(), location.ID, 20)
 	if err != nil {
 		return err
 	}
@@ -370,16 +393,7 @@ func (l *locRoutes) readings(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	rows, err := queryMaps(r.Context(), l.db,
-		`SELECT time, temperature_2m, apparent_temperature, relative_humidity_2m,
-            precipitation, wind_speed_10m, wind_direction_10m, weather_code
-     FROM weather_readings
-     WHERE location_id = $1
-       AND ($2::timestamptz IS NULL OR time >= $2)
-       AND ($3::timestamptz IS NULL OR time <= $3)
-     ORDER BY time
-     LIMIT 5000`,
-		location.ID, from, to)
+	rows, err := readerFor(l.db).WeatherReadings(r.Context(), location.ID, from, to)
 	if err != nil {
 		return err
 	}
@@ -400,19 +414,7 @@ func (l *locRoutes) daily(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	days := toInt(r.URL.Query().Get("days"), 14, 1, 365)
-	rows, err := queryMaps(r.Context(), l.db,
-		`SELECT to_char(time AT TIME ZONE $2, 'YYYY-MM-DD') AS day,
-            MIN(temperature_2m) AS temp_min,
-            MAX(temperature_2m) AS temp_max,
-            ROUND(AVG(temperature_2m)::numeric, 1)::float8 AS temp_avg,
-            ROUND(SUM(precipitation)::numeric, 1)::float8  AS precip_sum,
-            MAX(wind_speed_10m) AS wind_max,
-            COUNT(*)::int       AS hours
-     FROM weather_readings
-     WHERE location_id = $1 AND time >= now() - make_interval(days => $3::int)
-     GROUP BY day
-     ORDER BY day`,
-		location.ID, locTZ(location), days)
+	rows, err := readerFor(l.db).WeatherDaily(r.Context(), location.ID, locTZ(location), days)
 	if err != nil {
 		return err
 	}
@@ -457,10 +459,7 @@ func (l *locRoutes) current(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 
-	row, err := queryMap(r.Context(), l.db,
-		`SELECT * FROM weather_readings WHERE location_id = $1
-       ORDER BY abs(extract(epoch FROM time - now())) LIMIT 1`,
-		location.ID)
+	row, err := readerFor(l.db).WeatherNearest(r.Context(), location.ID)
 	if err != nil {
 		return err
 	}
@@ -516,39 +515,65 @@ func (l *locRoutes) mapData(w http.ResponseWriter, r *http.Request) error {
 	if atp != nil {
 		at = *atp
 	}
-	var locations []map[string]any
-	var rng map[string]any
+	var (
+		locations []map[string]any
+		near      readstore.WeatherAt
+	)
 	g, ctx := errgroup.WithContext(r.Context())
 	g.Go(func() (err error) {
 		locations, err = queryMaps(ctx, l.db,
-			`SELECT l.id, l.name, l.country, l.admin1, l.latitude, l.longitude, l.timezone,
-              r.time, r.temperature_2m, r.apparent_temperature, r.relative_humidity_2m,
-              r.precipitation, r.wind_speed_10m, r.wind_direction_10m, r.weather_code
-       FROM locations l
-       LEFT JOIN LATERAL (
-         SELECT * FROM weather_readings w
-         WHERE w.location_id = l.id
-           AND w.time BETWEEN $1::timestamptz - interval '90 minutes'
-                          AND $1::timestamptz + interval '90 minutes'
-         ORDER BY abs(extract(epoch FROM w.time - $1::timestamptz))
-         LIMIT 1
-       ) r ON true
-       ORDER BY l.name`, at)
+			`SELECT id, name, country, admin1, latitude, longitude, timezone FROM locations ORDER BY name`)
 		return err
 	})
 	g.Go(func() (err error) {
-		rng, err = queryMap(ctx, l.db, `SELECT MIN(time) AS min, MAX(time) AS max FROM weather_readings`)
+		near, err = readerFor(l.db).WeatherAt(ctx, at)
 		return err
 	})
 	if err := g.Wait(); err != nil {
 		return err
 	}
+	mergeMapReadings(locations, near.Readings)
+	rng := near.Range
 	writeJSON(w, http.StatusOK, map[string]any{
 		"time":      openmeteo.ISOString(at),
 		"range":     rng,
 		"locations": locations,
 	})
 	return nil
+}
+
+// mapReadingCols are the reading columns /map adds to each location.
+var mapReadingCols = []string{
+	"time", "temperature_2m", "apparent_temperature", "relative_humidity_2m",
+	"precipitation", "wind_speed_10m", "wind_direction_10m", "weather_code",
+}
+
+// mergeMapReadings adds the reading columns of each location's reading to its row; a location
+// without one gets them all null (the LEFT JOIN of the single-database query).
+func mergeMapReadings(locations []map[string]any, readings []readstore.Row) {
+	byID := make(map[int]readstore.Row, len(readings))
+	for _, rd := range readings {
+		if id, ok := locNumberID(rd["location_id"]); ok {
+			byID[id] = rd
+		}
+	}
+	for _, loc := range locations {
+		rd := byID[locRowID(loc)]
+		for _, k := range mapReadingCols {
+			loc[k] = rd[k]
+		}
+	}
+}
+
+// locNumberID reads location_id of a reading: int32 from the database, float64 through JSON.
+func locNumberID(v any) (int, bool) {
+	switch x := v.(type) {
+	case int32:
+		return int(x), true
+	case float64:
+		return int(x), true
+	}
+	return 0, false
 }
 
 // point: live weather + place name for any clicked point on the map.

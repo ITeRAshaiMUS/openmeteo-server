@@ -1,0 +1,21 @@
+OK
+Content-Type: application/json
+
+[
+  {
+    "category": "anchorage",
+    "code": "",
+    "country": "ID",
+    "lat": -6,
+    "lon": 106.9,
+    "name": "Priok Anchorage"
+  },
+  {
+    "category": "port",
+    "code": "IDTPP",
+    "country": "ID",
+    "lat": -6.1,
+    "lon": 106.88,
+    "name": "Tanjung Priok"
+  }
+]

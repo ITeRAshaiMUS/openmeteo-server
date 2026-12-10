@@ -27,8 +27,8 @@ import (
 
 	"openmeteo-server/internal/collector"
 	"openmeteo-server/internal/openmeteo"
+	"openmeteo-server/internal/readstore"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -66,7 +66,8 @@ func HistoryRouter(db *pgxpool.Pool) http.Handler {
 	h := &historys{db: db}
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("POST /{$}", handle(h.create))
+	// Collecting fetches Open-Meteo and writes weather_readings: the collector does it (MODE=backend proxies).
+	mux.HandleFunc("POST /{$}", proxiedToCollectorAt("/history", h.create))
 	mux.HandleFunc("GET /days", handle(h.days))
 	return mux
 }
@@ -308,11 +309,6 @@ func (history *historys) create(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-type historyDay struct {
-	Day string `json:"day"`
-	N   int    `json:"n"`
-}
-
 // GET /history/days?from=YYYY-MM-DD&to=YYYY-MM-DD&tz=Asia/Jakarta
 // Days (in the viewer's time zone) that have stored readings, for marking the calendar.
 // history.ts:133-153
@@ -328,27 +324,18 @@ func (history *historys) days(w http.ResponseWriter, r *http.Request) error {
 		tz = q.Get("tz")
 	}
 
-	rows, err := history.db.Query(r.Context(),
-		`SELECT to_char(time AT TIME ZONE $3, 'YYYY-MM-DD') AS day, COUNT(*)::int AS n
-		 FROM weather_readings
-		 WHERE time >= ($1::date - 1) AND time < ($2::date + 2)
-		 GROUP BY day ORDER BY day`,
-		from, to, tz,
-	)
+	list, err := readerFor(history.db).WeatherDays(r.Context(), from, to, tz)
 	if err == nil {
-		var list []historyDay
-		list, err = pgx.CollectRows(rows, pgx.RowToStructByPos[historyDay])
-		if err == nil {
-			out := []historyDay{}
-			for _, d := range list {
-				if d.Day >= from && d.Day <= to {
-					out = append(out, d)
-				}
+		out := []readstore.WeatherDay{}
+		for _, d := range list {
+			if d.Day >= from && d.Day <= to {
+				out = append(out, d)
 			}
-			writeJSON(w, http.StatusOK, out)
-			return nil
 		}
+		writeJSON(w, http.StatusOK, out)
+		return nil
 	}
+	// Postgres' (or, through the Read API, the collector's) error for an unknown zone.
 	if strings.Contains(strings.ToLower(err.Error()), "time zone") {
 		return badRequest("Unknown time zone")
 	}

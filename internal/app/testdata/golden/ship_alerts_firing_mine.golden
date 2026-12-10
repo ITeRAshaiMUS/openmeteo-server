@@ -1,0 +1,59 @@
+OK
+Content-Type: application/json
+
+{
+  "items": [
+    {
+      "alert_key": "ONAC_OFF",
+      "asset_id": "a1",
+      "client_id": "satu01",
+      "first_fired_at": "2026-11-20T04:00:00.000Z",
+      "id": "9000000002",
+      "last_fired_at": "2026-11-20T04:30:00.000Z",
+      "level": "CRITICAL",
+      "message": "Shore power off",
+      "received_at": "2026-11-20T04:30:00.000Z",
+      "resolved_at": null,
+      "ship_name": "KM Satu",
+      "source": "gw",
+      "status": "firing",
+      "updated_at": "2026-11-20T04:30:00.000Z"
+    },
+    {
+      "alert_key": "ONAC_OFF",
+      "asset_id": "a3",
+      "client_id": "tiga03",
+      "first_fired_at": "2026-11-20T01:00:00.000Z",
+      "id": "9000000005",
+      "last_fired_at": "2026-11-20T01:00:00.000Z",
+      "level": "CRITICAL",
+      "message": "Shore power off",
+      "received_at": "2026-11-20T01:00:00.000Z",
+      "resolved_at": null,
+      "ship_name": "tiga03",
+      "source": "gw",
+      "status": "firing",
+      "updated_at": "2026-11-20T01:00:00.000Z"
+    },
+    {
+      "alert_key": "OVERSPEED",
+      "asset_id": "a1",
+      "client_id": "satu01",
+      "first_fired_at": "2026-11-20T05:00:00.000Z",
+      "id": "9000000001",
+      "last_fired_at": "2026-11-20T06:00:00.000Z",
+      "level": "WARNING",
+      "message": "Speed above 12 kn",
+      "received_at": "2026-11-20T06:00:00.000Z",
+      "resolved_at": null,
+      "ship_name": "KM Satu",
+      "source": "gw",
+      "status": "firing",
+      "updated_at": "2026-11-20T06:00:00.000Z"
+    }
+  ],
+  "lastError": "\u003cmasked\u003e",
+  "lastSync": "\u003cmasked\u003e",
+  "source": "http://35.247.148.206:7321/api/alerts",
+  "total": 3
+}

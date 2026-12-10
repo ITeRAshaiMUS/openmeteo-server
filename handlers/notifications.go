@@ -283,7 +283,7 @@ func (a *notifAPI) readAll(w http.ResponseWriter, r *http.Request) error {
 
 // POST /notifications/check: run the checks now (e.g. right after a rule is added).
 func (a *notifAPI) check(w http.ResponseWriter, r *http.Request) error {
-	n, err := notify.CheckAll(r.Context(), a.db)
+	n, err := jobs().NotificationsCheck(r.Context(), a.db)
 	if err != nil {
 		return err
 	}
@@ -375,15 +375,28 @@ func (a *notifAPI) putSettings(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// ruleAssetNames sets asset_name (null when the rule has no asset or the asset has no name, as the
+// former LEFT JOIN on ramus_assets_v gave).
+func ruleAssetNames(rows []map[string]any, names map[string]string) {
+	for _, row := range rows {
+		row["asset_name"] = nil
+		if id, ok := row["asset_id"].(string); ok {
+			if n, ok := names[id]; ok {
+				row["asset_name"] = n
+			}
+		}
+	}
+}
+
 func (a *notifAPI) listRules(w http.ResponseWriter, r *http.Request) error {
 	rows, err := queryMaps(r.Context(), a.db,
-		`SELECT r.*, l.name AS location_name, g.name AS fence_name, a.name AS asset_name
+		`SELECT r.*, l.name AS location_name, g.name AS fence_name
 		 FROM alert_rules r LEFT JOIN locations l ON l.id = r.location_id LEFT JOIN geofences g ON g.id = r.fence_id
-		 LEFT JOIN ramus_assets_v a ON a.asset_id = r.asset_id
 		 ORDER BY r.created_at`)
 	if err != nil {
 		return err
 	}
+	ruleAssetNames(rows, assetNames(r.Context(), a.db))
 	writeJSON(w, http.StatusOK, rows)
 	return nil
 }

@@ -1,0 +1,243 @@
+OK
+Content-Type: application/json
+
+{
+  "columns": [
+    {
+      "group": "GPS",
+      "key": "gps.latitude",
+      "label": "Latitude"
+    },
+    {
+      "group": "GPS",
+      "key": "gps.longitude",
+      "label": "Longitude"
+    },
+    {
+      "group": "GPS",
+      "key": "gps.speed",
+      "label": "Speed",
+      "unit": "kn"
+    },
+    {
+      "group": "GPS",
+      "key": "gps.altitude",
+      "label": "Altitude",
+      "unit": "m"
+    },
+    {
+      "group": "Weather (hourly)",
+      "key": "weather.weather_code",
+      "label": "Conditions"
+    },
+    {
+      "group": "Weather (hourly)",
+      "key": "weather.temperature_2m",
+      "label": "Temperature",
+      "unit": "°C"
+    },
+    {
+      "group": "Weather (hourly)",
+      "key": "weather.apparent_temperature",
+      "label": "Feels like",
+      "unit": "°C"
+    },
+    {
+      "group": "Weather (hourly)",
+      "key": "weather.relative_humidity_2m",
+      "label": "Humidity",
+      "unit": "%"
+    },
+    {
+      "group": "Weather (hourly)",
+      "key": "weather.precipitation",
+      "label": "Precipitation",
+      "unit": "mm"
+    },
+    {
+      "group": "Weather (hourly)",
+      "key": "weather.cloud_cover",
+      "label": "Cloud cover",
+      "unit": "%"
+    },
+    {
+      "group": "Weather (hourly)",
+      "key": "weather.pressure_msl",
+      "label": "Pressure",
+      "unit": "hPa"
+    },
+    {
+      "group": "Weather (hourly)",
+      "key": "weather.visibility",
+      "label": "Visibility",
+      "unit": "m"
+    },
+    {
+      "group": "Weather (hourly)",
+      "key": "weather.wind_speed_10m",
+      "label": "Wind",
+      "unit": "kn"
+    },
+    {
+      "group": "Weather (hourly)",
+      "key": "weather.wind_gusts_10m",
+      "label": "Gusts",
+      "unit": "kn"
+    },
+    {
+      "group": "Weather (hourly)",
+      "key": "weather.wind_direction_10m",
+      "label": "Wind from",
+      "unit": "°"
+    },
+    {
+      "group": "Weather (hourly)",
+      "key": "weather.wave_height",
+      "label": "Waves",
+      "unit": "m"
+    },
+    {
+      "group": "Weather (hourly)",
+      "key": "weather.wave_direction",
+      "label": "Waves from",
+      "unit": "°"
+    },
+    {
+      "group": "Weather (hourly)",
+      "key": "weather.sea_level_height_msl",
+      "label": "Sea level",
+      "unit": "m"
+    },
+    {
+      "group": "Engine RPM",
+      "key": "rpm.rpm",
+      "label": "Rpm",
+      "unit": "rpm"
+    }
+  ],
+  "rows": [
+    {
+      "entityId": "a1",
+      "time": "2026-11-20T05:10:00.000Z",
+      "values": {
+        "gps.altitude": null,
+        "gps.latitude": -6.069,
+        "gps.longitude": 107.11,
+        "gps.speed": 8.5,
+        "weather.apparent_temperature": 31.2,
+        "weather.cloud_cover": 40.5,
+        "weather.precipitation": 0,
+        "weather.pressure_msl": 1009.3,
+        "weather.relative_humidity_2m": 75,
+        "weather.sea_level_height_msl": 0.41,
+        "weather.temperature_2m": 29,
+        "weather.visibility": 24000,
+        "weather.wave_direction": 260,
+        "weather.wave_height": 1.05,
+        "weather.weather_code": "Partly cloudy",
+        "weather.wind_direction_10m": 270,
+        "weather.wind_gusts_10m": 18.7,
+        "weather.wind_speed_10m": 17.3
+      }
+    },
+    {
+      "entityId": "a1",
+      "time": "2026-11-20T05:00:00.000Z",
+      "values": {
+        "gps.altitude": null,
+        "gps.latitude": -6.07,
+        "gps.longitude": 107.1,
+        "gps.speed": 8,
+        "rpm.rpm": 910,
+        "weather.apparent_temperature": 31.2,
+        "weather.cloud_cover": 40.5,
+        "weather.precipitation": 0,
+        "weather.pressure_msl": 1009.3,
+        "weather.relative_humidity_2m": 75,
+        "weather.sea_level_height_msl": 0.41,
+        "weather.temperature_2m": 29,
+        "weather.visibility": 24000,
+        "weather.wave_direction": 260,
+        "weather.wave_height": 1.05,
+        "weather.weather_code": "Partly cloudy",
+        "weather.wind_direction_10m": 270,
+        "weather.wind_gusts_10m": 18.7,
+        "weather.wind_speed_10m": 17.3
+      }
+    },
+    {
+      "entityId": "a1",
+      "time": "2026-11-20T04:50:00.000Z",
+      "values": {
+        "gps.altitude": null,
+        "gps.latitude": -6.071,
+        "gps.longitude": 107.09,
+        "gps.speed": 10,
+        "weather.apparent_temperature": 31.2,
+        "weather.cloud_cover": 40.5,
+        "weather.precipitation": 0,
+        "weather.pressure_msl": 1009.3,
+        "weather.relative_humidity_2m": 75,
+        "weather.sea_level_height_msl": 0.41,
+        "weather.temperature_2m": 28.9,
+        "weather.visibility": 24000,
+        "weather.wave_direction": 260,
+        "weather.wave_height": 1,
+        "weather.weather_code": "Partly cloudy",
+        "weather.wind_direction_10m": 270,
+        "weather.wind_gusts_10m": 18.7,
+        "weather.wind_speed_10m": 16.3
+      }
+    },
+    {
+      "entityId": "a1",
+      "time": "2026-11-20T04:40:00.000Z",
+      "values": {
+        "gps.altitude": null,
+        "gps.latitude": -6.072,
+        "gps.longitude": 107.08,
+        "gps.speed": 9.5,
+        "weather.apparent_temperature": 31.2,
+        "weather.cloud_cover": 40.5,
+        "weather.precipitation": 0,
+        "weather.pressure_msl": 1009.3,
+        "weather.relative_humidity_2m": 75,
+        "weather.sea_level_height_msl": 0.41,
+        "weather.temperature_2m": 28.9,
+        "weather.visibility": 24000,
+        "weather.wave_direction": 260,
+        "weather.wave_height": 1,
+        "weather.weather_code": "Partly cloudy",
+        "weather.wind_direction_10m": 270,
+        "weather.wind_gusts_10m": 18.7,
+        "weather.wind_speed_10m": 16.3
+      }
+    },
+    {
+      "entityId": "a1",
+      "time": "2026-11-20T04:30:00.000Z",
+      "values": {
+        "gps.altitude": null,
+        "gps.latitude": -6.073,
+        "gps.longitude": 107.07,
+        "gps.speed": 9,
+        "rpm.rpm": 909,
+        "weather.apparent_temperature": 31.2,
+        "weather.cloud_cover": 40.5,
+        "weather.precipitation": 0,
+        "weather.pressure_msl": 1009.3,
+        "weather.relative_humidity_2m": 75,
+        "weather.sea_level_height_msl": 0.41,
+        "weather.temperature_2m": 28.9,
+        "weather.visibility": 24000,
+        "weather.wave_direction": 260,
+        "weather.wave_height": 1,
+        "weather.weather_code": "Partly cloudy",
+        "weather.wind_direction_10m": 270,
+        "weather.wind_gusts_10m": 18.7,
+        "weather.wind_speed_10m": 16.3
+      }
+    }
+  ],
+  "total": 37
+}

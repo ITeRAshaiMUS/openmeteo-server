@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 
+	"openmeteo-server/internal/svcclient"
+
 	"github.com/golang/geo/s2"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -82,6 +84,18 @@ func writeError(w http.ResponseWriter, err error) {
 	var he *HTTPError
 	if errors.As(err, &he) {
 		writeJSON(w, he.Status, map[string]string{"error": he.Message})
+		return
+	}
+	// The collector's Read API: its status and message, or 502 when it cannot be reached.
+	var se *svcclient.StatusError
+	if errors.As(err, &se) {
+		writeJSON(w, se.Status, map[string]string{"error": se.Message})
+		return
+	}
+	var ue *svcclient.UnavailableError
+	if errors.As(err, &ue) {
+		log.Printf("http: %v", err)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": ue.Msg})
 		return
 	}
 	// Like the Express errorHandler: log 5xx errors and send the message.

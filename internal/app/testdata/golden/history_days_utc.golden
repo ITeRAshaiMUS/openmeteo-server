@@ -1,0 +1,13 @@
+OK
+Content-Type: application/json
+
+[
+  {
+    "day": "2026-11-19",
+    "n": 36
+  },
+  {
+    "day": "2026-11-20",
+    "n": 36
+  }
+]

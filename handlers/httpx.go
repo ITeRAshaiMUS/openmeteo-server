@@ -13,7 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
+	"openmeteo-server/internal/readstore"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -129,35 +130,13 @@ func parseFloatJS(s string) float64 {
 
 // queryMaps runs a query and returns every row as a map (like `rows` from node-pg); never nil.
 func queryMaps(ctx context.Context, db *pgxpool.Pool, sql string, args ...any) ([]map[string]any, error) {
-	rows, err := db.Query(ctx, sql, args...)
-	if err != nil {
-		return nil, err
-	}
-	list, err := pgx.CollectRows(rows, pgx.RowToMap)
-	if err != nil {
-		return nil, err
-	}
-	if list == nil {
-		list = []map[string]any{}
-	}
-	for _, row := range list {
-		jsRow(row)
-	}
-	return list, nil
+	return readstore.QueryMaps(ctx, db, sql, args...)
 }
 
-// jsRow rewrites time values the way node-pg + JSON.stringify send them
-// (Date.toISOString: UTC, milliseconds, "Z"), so clients get the same strings as from the TS server.
-func jsRow(row map[string]any) map[string]any {
-	for k, v := range row {
-		if t, ok := v.(time.Time); ok {
-			row[k] = jsISO(t)
-		}
-	}
-	return row
-}
+// jsRow rewrites time values as Date.toISOString strings (see readstore.JSRow).
+func jsRow(row map[string]any) map[string]any { return readstore.JSRow(row) }
 
-func jsISO(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
+func jsISO(t time.Time) string { return readstore.JSISO(t) }
 
 // queryMap returns the first row as a map, or nil when there is none.
 func queryMap(ctx context.Context, db *pgxpool.Pool, sql string, args ...any) (map[string]any, error) {

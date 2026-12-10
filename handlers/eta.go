@@ -20,33 +20,21 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
 
 	"openmeteo-server/internal/eta"
 	"openmeteo-server/internal/geo"
+	"openmeteo-server/internal/readstore"
 	"openmeteo-server/internal/searoute"
 )
 
 // etaFix is the latest position, current speed and 6 h average moving speed of an asset.
-type etaFix struct {
-	Time  time.Time
-	Lat   float64
-	Lon   float64
-	Speed *float64
-	Avg   *float64
-	Name  string
-}
+type etaFix = readstore.EtaFix
 
-type etaLocalPort struct {
-	Name     string
-	Category string
-	Lat      float64
-	Lon      float64
-	Locode   *string
-}
+// etaLocalPort is an imported port or anchorage matching a destination search.
+type etaLocalPort = readstore.EtaPort
 
 type etaAPI struct {
 	// latestFix returns nil when the asset has no stored position.
@@ -59,9 +47,13 @@ type etaAPI struct {
 // RegisterETA registers GET /eta and GET /eta/ports on mux.
 func RegisterETA(mux *http.ServeMux, db *pgxpool.Pool) {
 	e := &etaAPI{
-		latestFix:  func(ctx context.Context, id string) (*etaFix, error) { return etaQueryFix(ctx, db, id) },
-		localPorts: func(ctx context.Context, c, p string) ([]etaLocalPort, error) { return etaQueryPorts(ctx, db, c, p) },
-		route:      eta.Route,
+		latestFix: func(ctx context.Context, id string) (*etaFix, error) {
+			return readerFor(db).EtaFix(ctx, id, eta.MinMovingKn)
+		},
+		localPorts: func(ctx context.Context, c, p string) ([]etaLocalPort, error) {
+			return readerFor(db).EtaPorts(ctx, c, p)
+		},
+		route: eta.Route,
 	}
 	go searoute.Warm() // parse the lane network now rather than on the first long route
 	e.register(mux)
@@ -72,51 +64,6 @@ func (e *etaAPI) register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /eta/{$}", handle(e.eta))
 	mux.HandleFunc("GET /eta/ports", handle(e.ports))
 	mux.HandleFunc("GET /eta/ports/{$}", handle(e.ports))
-}
-
-func etaQueryFix(ctx context.Context, db *pgxpool.Pool, assetID string) (*etaFix, error) {
-	var f etaFix
-	err := db.QueryRow(ctx,
-		`SELECT g.time, (g.data->>'latitude')::float8 AS lat, (g.data->>'longitude')::float8 AS lon,
-		        (g.data->>'speed')::float8 AS speed,
-		        (SELECT avg((r.data->>'speed')::float8) FROM ramus_readings r
-		         WHERE r.asset_id = $1 AND r.section = 'gps' AND r.time > g.time - interval '6 hours'
-		           AND (r.data->>'speed')::float8 >= $2) AS avg,
-		        COALESCE(a.name, $1) AS name
-		 FROM ramus_readings g LEFT JOIN ramus_assets_v a ON a.asset_id = g.asset_id
-		 WHERE g.asset_id = $1 AND g.section = 'gps' AND g.data ? 'latitude' AND g.data ? 'longitude'
-		 ORDER BY g.time DESC LIMIT 1`,
-		assetID, eta.MinMovingKn,
-	).Scan(&f.Time, &f.Lat, &f.Lon, &f.Speed, &f.Avg, &f.Name)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &f, nil
-}
-
-func etaQueryPorts(ctx context.Context, db *pgxpool.Pool, contains, prefix string) ([]etaLocalPort, error) {
-	rows, err := db.Query(ctx,
-		`SELECT name, category, lat, lon, locode FROM ports
-		 WHERE name ILIKE $1 OR locode_name ILIKE $1 OR locode ILIKE $2
-		 ORDER BY (name ILIKE $2) DESC, category = 'port' DESC, (gfw->>'cell_count')::int DESC, name
-		 LIMIT 8`,
-		contains, prefix)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []etaLocalPort{}
-	for rows.Next() {
-		var p etaLocalPort
-		if err := rows.Scan(&p.Name, &p.Category, &p.Lat, &p.Lon, &p.Locode); err != nil {
-			return nil, err
-		}
-		out = append(out, p)
-	}
-	return out, rows.Err()
 }
 
 // etaQuery is String(req.query[key] ?? "") under Express' query parser: repeated keys join with ",".

@@ -2,7 +2,11 @@ package handlers
 
 // RAMUS routes (port of server/src/ramus/routes.ts; /api/ramus → /ramus).
 
+// The collection data (assets, sync state, telemetry, asset weather) is read through readerFor;
+// timestamps arrive as Date JSON (toISOString), as node-pg + JSON.stringify send them.
+
 import (
+	"context"
 	"errors"
 	"log"
 	"math"
@@ -10,10 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"openmeteo-server/internal/config"
 	"openmeteo-server/internal/geo"
-	"openmeteo-server/internal/openmeteo"
-	"openmeteo-server/internal/ramus"
+	"openmeteo-server/internal/svcclient"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/sync/errgroup"
@@ -33,78 +35,53 @@ func RegisterRamus(mux *http.ServeMux, db *pgxpool.Pool) {
 }
 
 // ramusFail keeps the message of a non-HTTP error, as the TS error handler answers 500 {"error": err.message}.
+// Read API errors pass through: writeError answers them with the collector's status (or 502).
 func ramusFail(err error) error {
 	var he *HTTPError
-	if err == nil || errors.As(err, &he) {
+	var se *svcclient.StatusError
+	var ue *svcclient.UnavailableError
+	if err == nil || errors.As(err, &he) || errors.As(err, &se) || errors.As(err, &ue) {
 		return err
 	}
 	log.Printf("ramus: %v", err)
 	return &HTTPError{Status: http.StatusInternalServerError, Message: err.Error()}
 }
 
-// ramusISO turns timestamp columns into Date JSON (toISOString), as node-pg + JSON.stringify do.
-func ramusISO(rows []map[string]any) []map[string]any {
-	for _, row := range rows {
-		for k, v := range row {
-			if t, ok := v.(time.Time); ok {
-				row[k] = openmeteo.ISOString(t)
-			}
-		}
-	}
-	return rows
-}
-
-func (rr *ramusRoutes) queryRows(r *http.Request, sql string, args ...any) ([]map[string]any, error) {
-	rows, err := queryMaps(r.Context(), rr.db, sql, args...)
-	if err != nil {
-		return nil, ramusFail(err)
-	}
-	return ramusISO(rows), nil
-}
-
 // GET /ramus/status: whether ingest is on, quota, recent runs and per-asset sync state.
 func (rr *ramusRoutes) status(w http.ResponseWriter, r *http.Request) error {
-	var runs, state []map[string]any
-	g, _ := errgroup.WithContext(r.Context())
-	g.Go(func() (err error) {
-		runs, err = rr.queryRows(r, `SELECT * FROM ramus_runs ORDER BY id DESC LIMIT 20`)
-		return
-	})
-	g.Go(func() (err error) {
-		state, err = rr.queryRows(r,
-			`SELECT a.asset_id, a.name, a.active, s.last_time, s.last_run_at, s.last_status, s.last_error, s.cooldown_until
-			 FROM ramus_assets_v a LEFT JOIN ramus_sync_state s USING (asset_id)
-			 ORDER BY a.name NULLS LAST, a.asset_id`)
-		return
-	})
-	if err := g.Wait(); err != nil {
-		return err
+	syncState, err := readerFor(rr.db).RamusStatus(r.Context())
+	if err != nil {
+		return ramusFail(err)
 	}
-	cfg := config.Get().Ramus
+	st, err := jobs().RamusState(r.Context())
+	if err != nil {
+		log.Printf("ramus status: %v", err) // still answer from the DB, as not running
+	}
 	var usage any
-	if u := ramus.LastUsage(); u != nil {
-		usage = u
+	if st.LastUsage != nil {
+		usage = st.LastUsage
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"enabled":         cfg.Token != "" && cfg.IntervalMinutes > 0,
-		"running":         ramus.Running(),
-		"intervalMinutes": cfg.IntervalMinutes,
-		"resolution":      cfg.Resolution,
-		"timezone":        cfg.Timezone,
-		"retentionDays":   cfg.RetentionDays,
+		"enabled":         st.Enabled,
+		"running":         st.Running,
+		"intervalMinutes": st.IntervalMinutes,
+		"resolution":      st.Resolution,
+		"timezone":        st.Timezone,
+		"retentionDays":   st.RetentionDays,
 		"usage":           usage,
-		"assets":          state,
-		"runs":            runs,
+		"assets":          syncState.Assets,
+		"runs":            syncState.Runs,
 	})
 	return nil
 }
 
 // POST /ramus/sync: start a run now (also refreshes assets/devices and quota).
 func (rr *ramusRoutes) sync(w http.ResponseWriter, r *http.Request) error {
-	if config.Get().Ramus.Token == "" {
-		return badRequest("RAMUS_API_TOKEN is not set")
+	started, err := jobs().RamusSync(r.Context(), rr.db)
+	if err != nil {
+		return err
 	}
-	if !ramus.StartSync(rr.db) {
+	if !started {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "A RAMUS ingest run is already in progress"})
 		return nil
 	}
@@ -184,6 +161,7 @@ func ramusField(data map[string]any, key string) (any, bool) {
 
 // GET /ramus/assets?at=: every asset with its GPS position at `at` (latest at or before it;
 // default now) and a heading: from the GPS data if it has one, otherwise from the previous fix.
+// Positions come from the Read API; the firing ship alerts are backend data, merged by asset_id.
 func (rr *ramusRoutes) assets(w http.ResponseWriter, r *http.Request) error {
 	atp, err := toDate(r.URL.Query().Get("at"))
 	if err != nil {
@@ -193,32 +171,55 @@ func (rr *ramusRoutes) assets(w http.ResponseWriter, r *http.Request) error {
 	if atp != nil {
 		at = *atp
 	}
-	rows, err := rr.queryRows(r,
-		`SELECT a.asset_id, a.name, a.status, a.active, a.asset_type, a.asset_category, a.company_name, a.device_count,
-		        g.fixes, to_jsonb(w) - 'asset_id' AS weather,
-		        (SELECT COALESCE(json_agg(json_build_object('level', s.level, 'message', s.message, 'key', s.alert_key, 'since', s.first_fired_at)
-		                 ORDER BY CASE s.level WHEN 'CRITICAL' THEN 0 WHEN 'WARNING' THEN 1 ELSE 2 END, s.last_fired_at DESC), '[]'::json)
-		         FROM ship_alerts s WHERE s.asset_id = a.asset_id AND s.status = 'firing') AS alerts
-		 FROM ramus_assets_v a
-		 LEFT JOIN LATERAL (
-		   SELECT json_agg(json_build_object('time', time, 'data', data) ORDER BY time DESC) AS fixes
-		   FROM (
-		     SELECT time, data FROM ramus_readings r
-		     WHERE r.asset_id = a.asset_id AND r.section = 'gps' AND r.data ? 'latitude' AND r.time <= $1
-		     ORDER BY time DESC LIMIT 2
-		   ) last2
-		 ) g ON true
-		 LEFT JOIN LATERAL (
-		   SELECT * FROM asset_weather aw WHERE aw.asset_id = a.asset_id AND aw.time <= $1
-		   ORDER BY aw.time DESC LIMIT 1
-		 ) w ON true
-		 ORDER BY a.name NULLS LAST, a.asset_id`,
-		at)
-	if err != nil {
-		return err
+	var rows []map[string]any
+	var alerts map[string]any
+	g, gctx := errgroup.WithContext(r.Context())
+	g.Go(func() (err error) {
+		rows, err = readerFor(rr.db).RamusPositions(gctx, at)
+		return
+	})
+	g.Go(func() (err error) {
+		alerts, err = rr.firingAlerts(gctx)
+		return
+	})
+	if err := g.Wait(); err != nil {
+		return ramusFail(err)
 	}
+	writeJSON(w, http.StatusOK, ramusAssetsOut(rows, alerts))
+	return nil
+}
+
+// firingAlerts maps asset_id → its firing ship alerts as a JSON array, worst first (the same
+// json_agg the position query had as a subselect, so `since` keeps PostgreSQL's time format).
+func (rr *ramusRoutes) firingAlerts(ctx context.Context) (map[string]any, error) {
+	rows, err := queryMaps(ctx, rr.db,
+		`SELECT s.asset_id, json_agg(json_build_object('level', s.level, 'message', s.message, 'key', s.alert_key, 'since', s.first_fired_at)
+		         ORDER BY CASE s.level WHEN 'CRITICAL' THEN 0 WHEN 'WARNING' THEN 1 ELSE 2 END, s.last_fired_at DESC) AS alerts
+		 FROM ship_alerts s WHERE s.status = 'firing' AND s.asset_id IS NOT NULL
+		 GROUP BY s.asset_id`)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]any, len(rows))
+	for _, row := range rows {
+		if id, ok := row["asset_id"].(string); ok {
+			out[id] = row["alerts"]
+		}
+	}
+	return out, nil
+}
+
+// ramusAssetsOut turns the position rows (with "fixes": last two GPS fixes, newest first) into
+// the /ramus/assets answer: alerts merged (default []), position, speed and heading added.
+func ramusAssetsOut(rows []map[string]any, alerts map[string]any) []map[string]any {
 	out := make([]map[string]any, 0, len(rows))
 	for _, a := range rows {
+		id, _ := a["asset_id"].(string)
+		if al, ok := alerts[id]; ok && al != nil {
+			a["alerts"] = al
+		} else {
+			a["alerts"] = []any{}
+		}
 		fixes := a["fixes"]
 		delete(a, "fixes")
 		curTime, cur, hasCur := ramusFix(fixes, 0)
@@ -256,44 +257,22 @@ func (rr *ramusRoutes) assets(w http.ResponseWriter, r *http.Request) error {
 		a["gps"] = gps
 		out = append(out, a)
 	}
-	writeJSON(w, http.StatusOK, out)
-	return nil
+	return out
 }
 
 // GET /ramus/assets/{id}: asset, its devices, and the latest reading of each section.
 func (rr *ramusRoutes) asset(w http.ResponseWriter, r *http.Request) error {
-	id := r.PathValue("id")
-	assets, err := rr.queryRows(r, `SELECT * FROM ramus_assets_v WHERE asset_id = $1`, id)
+	a, err := readerFor(rr.db).RamusAsset(r.Context(), r.PathValue("id"))
 	if err != nil {
-		return err
+		return ramusFail(err)
 	}
-	if len(assets) == 0 {
+	if a == nil {
 		return notFound("Asset not found")
 	}
-	var devices, latest, sections []map[string]any
-	g, _ := errgroup.WithContext(r.Context())
-	g.Go(func() (err error) {
-		devices, err = rr.queryRows(r, `SELECT * FROM ramus_devices WHERE asset_id = $1 ORDER BY device_type_name, name`, id)
-		return
-	})
-	g.Go(func() (err error) {
-		latest, err = rr.queryRows(r,
-			`SELECT DISTINCT ON (section) section, time, data FROM ramus_readings WHERE asset_id = $1 ORDER BY section, time DESC`, id)
-		return
-	})
-	g.Go(func() (err error) {
-		sections, err = rr.queryRows(r,
-			`SELECT section, count(*)::int AS rows, min(time) AS first, max(time) AS last
-			 FROM ramus_readings WHERE asset_id = $1 GROUP BY section ORDER BY section`, id)
-		return
-	})
-	if err := g.Wait(); err != nil {
-		return err
-	}
-	out := assets[0]
-	out["devices"] = devices
-	out["latest"] = latest
-	out["sections"] = sections
+	out := a.Asset
+	out["devices"] = a.Devices
+	out["latest"] = a.Latest
+	out["sections"] = a.Sections
 	writeJSON(w, http.StatusOK, out)
 	return nil
 }
@@ -335,13 +314,9 @@ func (rr *ramusRoutes) readings(w http.ResponseWriter, r *http.Request) error {
 			sections = append(sections, s)
 		}
 	}
-	rows, err := rr.queryRows(r,
-		`SELECT section, time, data FROM ramus_readings
-		 WHERE asset_id = $1 AND time BETWEEN $2 AND $3 AND (cardinality($4::text[]) = 0 OR section = ANY($4::text[]))
-		 ORDER BY time, section LIMIT $5`,
-		r.PathValue("id"), from, to, sections, limit)
+	rows, err := readerFor(rr.db).RamusReadings(r.Context(), r.PathValue("id"), sections, from, to, limit)
 	if err != nil {
-		return err
+		return ramusFail(err)
 	}
 	writeJSON(w, http.StatusOK, rows)
 	return nil
@@ -353,16 +328,9 @@ func (rr *ramusRoutes) track(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	rows, err := rr.queryRows(r,
-		`SELECT time, (data->>'latitude')::float8 AS latitude, (data->>'longitude')::float8 AS longitude,
-		        (data->>'speed')::float8 AS speed
-		 FROM ramus_readings
-		 WHERE asset_id = $1 AND section = 'gps' AND time BETWEEN $2 AND $3
-		   AND data ? 'latitude' AND data ? 'longitude'
-		 ORDER BY time LIMIT 50000`,
-		r.PathValue("id"), from, to)
+	rows, err := readerFor(rr.db).RamusTrack(r.Context(), r.PathValue("id"), from, to)
 	if err != nil {
-		return err
+		return ramusFail(err)
 	}
 	writeJSON(w, http.StatusOK, rows)
 	return nil

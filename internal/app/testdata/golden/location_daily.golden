@@ -1,0 +1,32 @@
+OK
+Content-Type: application/json
+
+[
+  {
+    "day": "2026-11-19",
+    "hours": 17,
+    "precip_sum": 3.6,
+    "temp_avg": 26.3,
+    "temp_max": 28,
+    "temp_min": 25,
+    "wind_max": 9.5
+  },
+  {
+    "day": "2026-11-20",
+    "hours": 24,
+    "precip_sum": 4.8,
+    "temp_avg": 26.6,
+    "temp_max": 28,
+    "temp_min": 25,
+    "wind_max": 9.5
+  },
+  {
+    "day": "2026-11-21",
+    "hours": 7,
+    "precip_sum": 1.2,
+    "temp_avg": 26.5,
+    "temp_max": 28,
+    "temp_min": 25,
+    "wind_max": 9.5
+  }
+]

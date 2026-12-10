@@ -1,0 +1,28 @@
+OK
+Content-Type: application/json
+
+{
+  "category": "anchorage",
+  "country": "IDN",
+  "fence_id": 2,
+  "gfw": {
+    "cell_count": 5,
+    "label": "PRIOK ANCH"
+  },
+  "id": 3,
+  "imported_at": "2026-11-01T00:00:00.000Z",
+  "key": "gfw:IDN:PRIOK ANCH::0",
+  "lat": -6,
+  "listed": false,
+  "locode": null,
+  "locode_match": null,
+  "locode_name": null,
+  "lon": 106.9,
+  "name": "Priok Anchorage",
+  "source": "gfw-public",
+  "wpi": null,
+  "wpi_match": null,
+  "wpi_name": null,
+  "wpi_number": null,
+  "wpi_summary": []
+}

@@ -1,0 +1,23 @@
+OK
+Content-Type: application/json
+
+[
+  {
+    "error": null,
+    "finished_at": "2026-11-20T06:00:01.500Z",
+    "id": 2,
+    "location_id": 1,
+    "rows_upserted": 48,
+    "started_at": "2026-11-20T06:00:00.000Z",
+    "status": "ok"
+  },
+  {
+    "error": null,
+    "finished_at": "2026-11-20T05:00:02.000Z",
+    "id": 1,
+    "location_id": 1,
+    "rows_upserted": 48,
+    "started_at": "2026-11-20T05:00:00.000Z",
+    "status": "ok"
+  }
+]

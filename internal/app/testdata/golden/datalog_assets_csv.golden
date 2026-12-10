@@ -1,0 +1,12 @@
+OK
+Content-Type: text/csv; charset=utf-8
+Content-Disposition: attachment; filename="assets-KM_Satu-2026-11-20.csv"
+
+time,asset,GPS · Latitude,GPS · Longitude,GPS · Speed (kn),GPS · Altitude (m),Weather (hourly) · Conditions,Weather (hourly) · Temperature (°C),Weather (hourly) · Feels like (°C),Weather (hourly) · Humidity (%),Weather (hourly) · Precipitation (mm),Weather (hourly) · Cloud cover (%),Weather (hourly) · Pressure (hPa),Weather (hourly) · Visibility (m),Weather (hourly) · Wind (kn),Weather (hourly) · Gusts (kn),Weather (hourly) · Wind from (°),Weather (hourly) · Waves (m),Weather (hourly) · Waves from (°),Weather (hourly) · Sea level (m),Engine RPM · Rpm (rpm)
+2026-11-20T00:00:00.000Z,KM Satu,-6.1,106.8,8,,Partly cloudy,28.5,31.2,75,0,40.5,1009.3,24000,12.3,18.7,270,0.8,260,0.41,900
+2026-11-20T00:10:00.000Z,KM Satu,-6.099,106.81,8.5,,Partly cloudy,28.5,31.2,75,0,40.5,1009.3,24000,12.3,18.7,270,0.8,260,0.41,
+2026-11-20T00:20:00.000Z,KM Satu,-6.098,106.82,9,,Partly cloudy,28.5,31.2,75,0,40.5,1009.3,24000,12.3,18.7,270,0.8,260,0.41,
+2026-11-20T00:30:00.000Z,KM Satu,-6.097,106.83,9.5,,Partly cloudy,28.5,31.2,75,0,40.5,1009.3,24000,12.3,18.7,270,0.8,260,0.41,901
+2026-11-20T00:40:00.000Z,KM Satu,-6.096,106.84,10,,Partly cloudy,28.5,31.2,75,0,40.5,1009.3,24000,12.3,18.7,270,0.8,260,0.41,
+2026-11-20T00:50:00.000Z,KM Satu,-6.095,106.85,8,,Partly cloudy,28.5,31.2,75,0,40.5,1009.3,24000,12.3,18.7,270,0.8,260,0.41,
+2026-11-20T01:00:00.000Z,KM Satu,-6.094,106.86,8.5,,Partly cloudy,28.6,31.2,75,0,40.5,1009.3,24000,13.3,18.7,270,0.85,260,0.41,902

@@ -5,6 +5,7 @@ package handlers
 // POST /ports/{id}/zone.
 
 import (
+	"context"
 	"math"
 	"net/http"
 	"regexp"
@@ -16,6 +17,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"openmeteo-server/internal/ports"
+	"openmeteo-server/internal/readstore"
 )
 
 // RegisterPorts registers the ports routes on mux.
@@ -178,31 +180,71 @@ func portsWpiSummary(raw any) []portsWpiItem {
 	return out
 }
 
+// portsKey is a port id as read from a row: int32 from the database, float64 through the Read API.
+func portsKey(v any) (int64, bool) {
+	switch x := v.(type) {
+	case int32:
+		return int64(x), true
+	case int64:
+		return x, true
+	case float64:
+		return int64(x), true
+	}
+	return 0, false
+}
+
+// portsFences maps port id → its zone (id, port_id, listed, points) from the backend's geofences.
+func portsFences(ctx context.Context, db *pgxpool.Pool) (map[int64]map[string]any, error) {
+	rows, err := queryMaps(ctx, db, `SELECT id, port_id, listed, points FROM geofences WHERE port_id IS NOT NULL`)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int64]map[string]any, len(rows))
+	for _, r := range rows {
+		if id, ok := portsKey(r["port_id"]); ok {
+			out[id] = r
+		}
+	}
+	return out, nil
+}
+
+// portsWithFences adds fence_id, listed and ring to each port, null when it has no zone: the old
+// ports LEFT JOIN geofences (port_id is unique, so still one row per port, in the same order).
+func portsWithFences(ports []map[string]any, fences map[int64]map[string]any) []map[string]any {
+	for _, p := range ports {
+		p["fence_id"], p["listed"], p["ring"] = nil, nil, nil
+		id, ok := portsKey(p["id"])
+		if !ok {
+			continue
+		}
+		if f := fences[id]; f != nil {
+			p["fence_id"], p["listed"], p["ring"] = f["id"], f["listed"], f["points"]
+		}
+	}
+	return ports
+}
+
 // list: every port/anchorage with its outline, for the map layer.
 func (p *portsAPI) list(w http.ResponseWriter, r *http.Request) error {
-	var rows []map[string]any
-	var last map[string]any
+	var list readstore.PortList
+	var fences map[int64]map[string]any
 	g, ctx := errgroup.WithContext(r.Context())
 	g.Go(func() (err error) {
-		rows, err = queryMaps(ctx, p.db,
-			`SELECT p.id, p.name, p.category, p.lat, p.lon, p.locode, p.wpi_number,
-			        (p.gfw->>'cell_count')::int AS cells, g.id AS fence_id, g.listed, g.points AS ring
-			 FROM ports p LEFT JOIN geofences g ON g.port_id = p.id
-			 ORDER BY p.category DESC, p.name`)
+		list, err = readerFor(p.db).Ports(ctx)
 		return err
 	})
 	g.Go(func() (err error) {
-		last, err = queryMap(ctx, p.db, `SELECT at, gfw_source, wpi_source, wpi_error FROM port_imports ORDER BY id DESC LIMIT 1`)
+		fences, err = portsFences(ctx, p.db)
 		return err
 	})
 	if err := g.Wait(); err != nil {
 		return err
 	}
 	var lastImport any // null without an import
-	if last != nil {
-		lastImport = last
+	if list.LastImport != nil {
+		lastImport = list.LastImport
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ports": rows, "lastImport": lastImport})
+	writeJSON(w, http.StatusOK, map[string]any{"ports": portsWithFences(list.Ports, fences), "lastImport": lastImport})
 	return nil
 }
 
@@ -225,13 +267,20 @@ func (p *portsAPI) get(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	row, err := queryMap(r.Context(), p.db,
-		`SELECT p.*, g.id AS fence_id, g.listed FROM ports p LEFT JOIN geofences g ON g.port_id = p.id WHERE p.id = $1`, id)
+	row, err := readerFor(p.db).Port(r.Context(), id)
 	if err != nil {
 		return err
 	}
 	if row == nil {
 		return notFound("Port not found")
+	}
+	fence, err := queryMap(r.Context(), p.db, `SELECT id, listed FROM geofences WHERE port_id = $1`, id)
+	if err != nil {
+		return err
+	}
+	row["fence_id"], row["listed"] = nil, nil // as from ports LEFT JOIN geofences
+	if fence != nil {
+		row["fence_id"], row["listed"] = fence["id"], fence["listed"]
 	}
 	row["wpi_summary"] = portsWpiSummary(row["wpi"])
 	writeJSON(w, http.StatusOK, row)
