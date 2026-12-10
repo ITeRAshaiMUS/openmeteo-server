@@ -42,15 +42,20 @@ Ketiganya **satu program yang sama**. Yang dijalankan dipilih lewat variabel `MO
 
 ## Isi folder
 
-| Folder / file | Isinya |
-|---|---|
-| `main.go` | Titik awal program |
-| `internal/app/app.go` | Menyalakan semuanya. **Mulai baca kode dari sini** |
-| `handlers/` | Alamat API yang dipanggil web, plus skema database (`db.go`) |
-| `internal/` | Logika utamanya, satu folder satu urusan |
-| `cmd/` | Program kecil tambahan, misalnya import pelabuhan |
-| `deploy/`, `Dockerfile` | Untuk deploy |
-| `docs/` | Dokumentasi |
+```
+openmeteo-server/
+├── main.go                 Titik awal program
+├── internal/               Logika utamanya, satu folder satu urusan
+│   └── app/app.go          Menyalakan semuanya. MULAI BACA KODE DARI SINI
+├── handlers/               Alamat API yang dipanggil web
+│   └── db.go               Skema database (semua tabel)
+├── cmd/                    Program kecil tambahan, misalnya import pelabuhan
+├── scripts/                Script test menyeluruh
+├── deploy/, Dockerfile     Untuk deploy
+└── docs/                   Dokumentasi
+```
+
+Penjelasan **tiap file** ada di [struktur-file.md](struktur-file.md).
 
 ## Mau ubah sesuatu, buka file mana?
 
