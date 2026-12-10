@@ -18,20 +18,20 @@ Design goals:
 
 ## Mentari today
 
-The current collection jobs, all started from `server/src/index.ts`, and where each one goes after the split.
+The current collection jobs, all started from `internal/app/app.go` (`startCollectorJobs` / `startAlertJobs`), and where each one goes after the split. File names in parentheses are the Go packages; the original TypeScript file each was ported from is noted after it.
 
 | Job (file) | Pulls from | Interval | Writes to | Moves to |
 |---|---|---|---|---|
-| RAMUS telemetry (`ramus/ingest.ts`) | RAMUS Open API: GPS, RPM, aux engines, flowmeter, bunker | 10 min, minute data | `ramus_readings` (90-day retention) | Collection |
-| Wind and wave grid (`field.ts`) | Open-Meteo forecast + marine | 180 min, 0.5° grid | `field_points` | Collection |
-| Tides and sea level (`tides.ts`) | Open-Meteo marine | 180 min | sea level grid | Collection |
-| Weather at assets (`ramus/weather.ts`) | Stored grid, blended at each asset's hourly position | 30 min, 48 h lookback | `asset_weather` | Collection |
-| City weather (`collector.ts`) | Open-Meteo forecast | 60 min | `weather_readings` | Collection |
-| Ship alerts (`ramus/shipAlerts.ts`) | Ships' alert endpoint | 60 s | `ship_alerts` | Alert service |
-| CAP warnings (`cap/ingest.ts`) | BMKG, GDACS, WMO-listed feeds | 10 min | `cap_alerts` | Alert service |
-| Rules and crossings (`notifications.ts`, `assetRules.ts`, `fenceWatch.ts`) | Mentari's own database | 10 min | `notifications` | Alert service |
+| RAMUS telemetry (`internal/ramus/ingest.go`, was `ramus/ingest.ts`) | RAMUS Open API: GPS, RPM, aux engines, flowmeter, bunker | 10 min, minute data | `ramus_readings` (kept forever: `RAMUS_RETENTION_DAYS=0` by default; was 90 days in the TS backend) | Collection |
+| Wind and wave grid (`internal/field`, was `field.ts`) | Open-Meteo forecast + marine | 180 min, 0.5° grid | `field_points` | Collection |
+| Tides and sea level (`internal/tides`, was `tides.ts`) | Open-Meteo marine | 180 min | sea level grid | Collection |
+| Weather at assets (`internal/ramus/weather.go`, was `ramus/weather.ts`) | Stored grid, blended at each asset's hourly position | 30 min, 48 h lookback | `asset_weather` | Collection |
+| City weather (`internal/collector`, was `collector.ts`) | Open-Meteo forecast | 60 min | `weather_readings` | Collection |
+| Ship alerts (`internal/ramus/shipalerts.go`, was `ramus/shipAlerts.ts`) | Ships' alert endpoint | 60 s | `ship_alerts` | Alert service |
+| CAP warnings (`internal/cap/ingest.go`, was `cap/ingest.ts`) | BMKG, GDACS, WMO-listed feeds | 10 min | `cap_alerts` | Alert service |
+| Rules and crossings (`internal/notify/notify.go`, `internal/ramus/assetrules.go`, `internal/ramus/fencewatch.go`, was `notifications.ts`, `assetRules.ts`, `fenceWatch.ts`) | Mentari's own database | 10 min | `notifications` | Alert service |
 
-On-demand fetchers stay with the backend: map tiles (EMODnet, Seascape, OpenSeaMap), geocoding and Nominatim lookups, and ETA routing (`waterRouter.ts`, searoute-ts). The port import (GFW anchorages, UN/LOCODE, WPI) moves to collection, since port zones drive voyage detection.
+On-demand fetchers stay with the backend: map tiles (EMODnet, Seascape, OpenSeaMap), geocoding and Nominatim lookups, and ETA routing (`internal/waterrouter`, `internal/searoute`, ports of `waterRouter.ts` and searoute-ts). The port import (GFW anchorages, UN/LOCODE, WPI; `internal/ports/import.go`, `cmd/ports-import`) moves to collection, since port zones drive voyage detection.
 
 Today's ETA is route distance ÷ speed, where speed is the typed value, else current SOG, else the 6-hour moving average, else 10 kn. It ignores weather, currents and port waiting time.
 
@@ -104,7 +104,7 @@ A voyage is the time between leaving one port geofence and settling inside the n
 
 1. **Detect port calls.** Vessel inside a port polygon with SOG under 1 kn for 15 min or more opens a port call; leaving the polygon above 3 kn closes it.
 2. **Cut voyages.** Each departed → arrived pair becomes a `voyages` row. Departures with no arrival after 2× the route's longest past duration are marked abandoned.
-3. **Build reference routes.** Start with Mentari's existing water router (depth grid + searoute-ts) for each port pair; once a pair has 5+ completed voyages, switch to the median track actually sailed. Distance-to-go is measured along this route, not as a straight line, so headland detours don't distort the ETA.
+3. **Build reference routes.** Start with Mentari's existing water router (depth grid + `internal/searoute`, the Go port of searoute-ts) for each port pair; once a pair has 5+ completed voyages, switch to the median track actually sailed. Distance-to-go is measured along this route, not as a straight line, so headland detours don't distort the ETA.
 4. **Label every point.** On arrival, each point in the voyage gets `time_to_go_min = arrive_ts − ts`. This is the ETA target.
 5. **Attach features.** Per point, store:
    - dist_to_go_nm along the reference route
@@ -149,7 +149,7 @@ Keep per-minute positions forever: past voyages are the ETA model's only trainin
 
 > **Do this now:** Mentari deletes RAMUS telemetry after 90 days (`RAMUS_RETENTION_DAYS=90`), which throws away future training data. Set it to 0 today; at roughly 1–2 MB per asset per day as JSONB it is cheap to keep until the split.
 >
-> **Status (2026-12-08):** done — default is now 0 in internal/config/config.go.
+> **Status (2026-12-08):** done — default is now 0 in `internal/config/config.go`.
 
 AIS is the largest input by far, so it is filtered before it is stored: only bounding boxes around the fleet's sailing areas, only cargo, tanker, tug and passenger types, and at most one row per MMSI per minute. Keep `ais_positions` at full rate for 1 year, then downsample to 10 minutes; `ais_vessels` and AIS-built voyages are kept forever.
 
