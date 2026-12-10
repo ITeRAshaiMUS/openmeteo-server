@@ -1,0 +1,43 @@
+OK
+Content-Type: application/json
+
+{
+  "at": "2026-11-20T06:00:00.000Z",
+  "fences": [
+    {
+      "alerts": [],
+      "assets": [],
+      "id": 1,
+      "locations": [],
+      "worst": null
+    },
+    {
+      "alerts": [],
+      "assets": [
+        {
+          "id": "a1",
+          "name": "KM Satu",
+          "since": "2026-11-20T01:00:00.000Z"
+        },
+        {
+          "id": "a2",
+          "name": "TB Dua Baru",
+          "since": "2026-11-20T03:00:00.000Z"
+        },
+        {
+          "id": "zz",
+          "name": "zz",
+          "since": "2026-11-20T04:00:00.000Z"
+        }
+      ],
+      "id": 3,
+      "locations": [
+        {
+          "id": 1,
+          "name": "Jakarta"
+        }
+      ],
+      "worst": null
+    }
+  ]
+}

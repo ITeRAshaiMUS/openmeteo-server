@@ -1,0 +1,55 @@
+OK
+Content-Type: application/json
+
+{
+  "keys": [
+    {
+      "example": "Battery 11.2 V",
+      "key": "BATTERY_LOW_VOLTAGE",
+      "level": "INFO",
+      "total": 1
+    },
+    {
+      "example": "Shore power off",
+      "key": "ONAC_OFF",
+      "level": "CRITICAL",
+      "total": 2
+    },
+    {
+      "example": "Speed above 12 kn",
+      "key": "OVERSPEED",
+      "level": "WARNING",
+      "total": 2
+    }
+  ],
+  "ships": [
+    {
+      "firing": 2,
+      "id": "satu01",
+      "mine": true,
+      "name": "KM Satu",
+      "total": 2
+    },
+    {
+      "firing": 0,
+      "id": "dua02",
+      "mine": true,
+      "name": "TB Dua Baru",
+      "total": 1
+    },
+    {
+      "firing": 1,
+      "id": "tiga03",
+      "mine": true,
+      "name": "tiga03",
+      "total": 1
+    },
+    {
+      "firing": 1,
+      "id": "other99",
+      "mine": false,
+      "name": "other99",
+      "total": 1
+    }
+  ]
+}

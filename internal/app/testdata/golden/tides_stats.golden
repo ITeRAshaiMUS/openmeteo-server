@@ -1,0 +1,10 @@
+OK
+Content-Type: application/json
+
+{
+  "looked_up_points": 2,
+  "newest": "2026-11-20T00:00:00.000Z",
+  "no_sea_points": 1,
+  "oldest": "2026-11-20T00:00:00.000Z",
+  "stored_series": 1
+}

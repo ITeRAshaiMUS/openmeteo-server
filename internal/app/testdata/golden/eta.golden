@@ -1,0 +1,40 @@
+OK
+Content-Type: application/json
+
+{
+  "approach": [],
+  "asset": {
+    "averageSpeed6h": 8.98611111111111,
+    "currentSpeed": 8.5,
+    "id": "a1",
+    "lat": -6.029,
+    "lon": 107.51,
+    "name": "KM Satu",
+    "positionTime": "2026-11-20T11:50:00.000Z"
+  },
+  "detailMeters": 38,
+  "distanceNm": 29.3,
+  "draftMeters": null,
+  "durationHours": 3.45,
+  "eta": "\u003cmasked\u003e",
+  "method": "detailed",
+  "passages": [],
+  "route": [
+    [
+      -6.029,
+      107.51
+    ],
+    [
+      -6,
+      108
+    ]
+  ],
+  "routeCalculatedAt": "\u003cmasked\u003e",
+  "speedKnots": 8.5,
+  "speedSource": "current",
+  "to": {
+    "lat": -6,
+    "lon": 108
+  },
+  "warning": null
+}

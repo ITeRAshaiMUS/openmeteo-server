@@ -1,0 +1,6 @@
+Bad Request
+Content-Type: application/json
+
+{
+  "error": "Invalid date: nope"
+}

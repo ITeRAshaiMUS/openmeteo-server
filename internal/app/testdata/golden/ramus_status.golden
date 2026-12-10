@@ -1,0 +1,66 @@
+OK
+Content-Type: application/json
+
+{
+  "assets": [
+    {
+      "active": true,
+      "asset_id": "a1",
+      "cooldown_until": null,
+      "last_error": null,
+      "last_run_at": "2026-11-20T12:05:00.000Z",
+      "last_status": "ok",
+      "last_time": "2026-11-20T11:50:00.000Z",
+      "name": "KM Satu"
+    },
+    {
+      "active": true,
+      "asset_id": "a2",
+      "cooldown_until": "2026-11-20T13:00:00.000Z",
+      "last_error": "quota",
+      "last_run_at": "2026-11-20T12:05:00.000Z",
+      "last_status": "error",
+      "last_time": "2026-11-20T03:20:00.000Z",
+      "name": "TB Dua Baru"
+    },
+    {
+      "active": false,
+      "asset_id": "a3",
+      "cooldown_until": null,
+      "last_error": null,
+      "last_run_at": null,
+      "last_status": null,
+      "last_time": null,
+      "name": null
+    }
+  ],
+  "enabled": "\u003cmasked\u003e",
+  "intervalMinutes": 10,
+  "resolution": "minute",
+  "retentionDays": 0,
+  "running": "\u003cmasked\u003e",
+  "runs": [
+    {
+      "assets": 2,
+      "error": "a2: quota",
+      "finished_at": "2026-11-20T12:06:00.000Z",
+      "id": 2,
+      "requests": 4,
+      "rows_upserted": 10,
+      "started_at": "2026-11-20T12:05:00.000Z",
+      "status": "partial"
+    },
+    {
+      "assets": 2,
+      "error": null,
+      "finished_at": "2026-11-20T11:56:00.000Z",
+      "id": 1,
+      "requests": 6,
+      "rows_upserted": 120,
+      "started_at": "2026-11-20T11:55:00.000Z",
+      "status": "ok"
+    }
+  ],
+  "timezone": 7,
+  "usage": "\u003cmasked\u003e"
+}

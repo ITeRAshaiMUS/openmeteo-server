@@ -1,0 +1,61 @@
+OK
+Content-Type: application/json
+
+[
+  {
+    "data": {
+      "rpm": 900,
+      "running": true
+    },
+    "section": "rpm",
+    "time": "2026-11-20T00:00:00.000Z"
+  },
+  {
+    "data": {
+      "rpm": 901,
+      "running": false
+    },
+    "section": "rpm",
+    "time": "2026-11-20T00:30:00.000Z"
+  },
+  {
+    "data": {
+      "rpm": 902,
+      "running": true
+    },
+    "section": "rpm",
+    "time": "2026-11-20T01:00:00.000Z"
+  },
+  {
+    "data": {
+      "rpm": 903,
+      "running": false
+    },
+    "section": "rpm",
+    "time": "2026-11-20T01:30:00.000Z"
+  },
+  {
+    "data": {
+      "rpm": 904,
+      "running": true
+    },
+    "section": "rpm",
+    "time": "2026-11-20T02:00:00.000Z"
+  },
+  {
+    "data": {
+      "rpm": 905,
+      "running": false
+    },
+    "section": "rpm",
+    "time": "2026-11-20T02:30:00.000Z"
+  },
+  {
+    "data": {
+      "rpm": 906,
+      "running": true
+    },
+    "section": "rpm",
+    "time": "2026-11-20T03:00:00.000Z"
+  }
+]

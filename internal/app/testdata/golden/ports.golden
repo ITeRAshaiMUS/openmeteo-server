@@ -1,0 +1,82 @@
+OK
+Content-Type: application/json
+
+{
+  "lastImport": {
+    "at": "2026-11-02T00:00:00.000Z",
+    "gfw_source": "gfw-public",
+    "wpi_error": "timeout",
+    "wpi_source": "cache"
+  },
+  "ports": [
+    {
+      "category": "port",
+      "cells": 3,
+      "fence_id": null,
+      "id": 2,
+      "lat": -6.71,
+      "listed": null,
+      "locode": "IDCBN",
+      "lon": 108.57,
+      "name": "Cirebon",
+      "ring": null,
+      "wpi_number": null
+    },
+    {
+      "category": "port",
+      "cells": 12,
+      "fence_id": 1,
+      "id": 1,
+      "lat": -6.1,
+      "listed": true,
+      "locode": "IDTPP",
+      "lon": 106.88,
+      "name": "Tanjung Priok",
+      "ring": [
+        [
+          -6.05,
+          106.85
+        ],
+        [
+          -6.05,
+          106.95
+        ],
+        [
+          -6.15,
+          106.95
+        ],
+        [
+          -6.15,
+          106.85
+        ]
+      ],
+      "wpi_number": 51190
+    },
+    {
+      "category": "anchorage",
+      "cells": 5,
+      "fence_id": 2,
+      "id": 3,
+      "lat": -6,
+      "listed": false,
+      "locode": null,
+      "lon": 106.9,
+      "name": "Priok Anchorage",
+      "ring": [
+        [
+          -5.95,
+          106.85
+        ],
+        [
+          -5.95,
+          106.95
+        ],
+        [
+          -6.05,
+          106.95
+        ]
+      ],
+      "wpi_number": null
+    }
+  ]
+}

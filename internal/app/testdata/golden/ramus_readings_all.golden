@@ -1,0 +1,33 @@
+OK
+Content-Type: application/json
+
+[
+  {
+    "data": {
+      "rate": 12.5,
+      "total": 100000
+    },
+    "section": "flowmeter",
+    "time": "2026-11-20T03:00:00.000Z"
+  },
+  {
+    "data": {
+      "heading": 45,
+      "latitude": -5.5,
+      "longitude": 106,
+      "speed": 0.2
+    },
+    "section": "gps",
+    "time": "2026-11-20T03:00:00.000Z"
+  },
+  {
+    "data": {
+      "heading": 46,
+      "latitude": -5.5,
+      "longitude": 106,
+      "speed": 0.1
+    },
+    "section": "gps",
+    "time": "2026-11-20T03:10:00.000Z"
+  }
+]

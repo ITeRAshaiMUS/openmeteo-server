@@ -1,0 +1,19 @@
+OK
+Content-Type: application/json
+
+[
+  {
+    "newest": "2026-11-20T00:00:00.000Z",
+    "oldest": "2026-11-20T00:00:00.000Z",
+    "points": 1,
+    "type": "waves",
+    "with_data": 0
+  },
+  {
+    "newest": "2026-11-20T00:00:00.000Z",
+    "oldest": "2026-11-20T00:00:00.000Z",
+    "points": 2,
+    "type": "wind",
+    "with_data": 2
+  }
+]

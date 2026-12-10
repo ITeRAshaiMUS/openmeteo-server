@@ -1,0 +1,32 @@
+OK
+Content-Type: application/json
+
+[
+  {
+    "group": "Indonesia",
+    "id": "2",
+    "lastTime": "2026-11-20T07:30:00.123Z",
+    "lat": -6.9,
+    "lon": 107.6,
+    "name": "Bandung",
+    "subtitle": "Jawa Barat"
+  },
+  {
+    "group": "Indonesia",
+    "id": "1",
+    "lastTime": "2026-11-20T06:00:00.000Z",
+    "lat": -6.2,
+    "lon": 106.8,
+    "name": "Jakarta",
+    "subtitle": "DKI Jakarta"
+  },
+  {
+    "group": null,
+    "id": "3",
+    "lastTime": null,
+    "lat": 1,
+    "lon": 100,
+    "name": "Empty Town",
+    "subtitle": null
+  }
+]
