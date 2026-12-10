@@ -46,6 +46,8 @@ func TestAlertReaderParity(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	hour := now.Truncate(time.Hour)
+	// Other DB tests insert locations with explicit ids, leaving the sequence behind.
+	exec(`SELECT setval(pg_get_serial_sequence('locations', 'id'), GREATEST((SELECT MAX(id) FROM locations), 1))`)
 	var loc int
 	if err := db.QueryRow(ctx, `INSERT INTO locations (name, latitude, longitude, timezone) VALUES ('Parity', -89.123, 179.456, 'Asia/Jakarta')
 		ON CONFLICT (latitude, longitude) DO UPDATE SET name = EXCLUDED.name RETURNING id`).Scan(&loc); err != nil {
