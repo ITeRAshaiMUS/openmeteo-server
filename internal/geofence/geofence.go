@@ -6,11 +6,15 @@ package geofence
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/text/collate"
+	"golang.org/x/text/language"
 
 	"openmeteo-server/internal/cap"
 	"openmeteo-server/internal/geo"
@@ -246,6 +250,23 @@ type AssetInside struct {
 	Since JSTime `json:"since"`
 }
 
+// named fills Name from names, falling back to the asset id.
+func (a AssetInside) named(names map[string]string) AssetInside {
+	a.Name = a.ID
+	if n, ok := names[a.ID]; ok {
+		a.Name = n
+	}
+	return a
+}
+
+// compareInside: by name, then asset id.
+func compareInside(a, b AssetInside) int {
+	if d := CompareNames(a.Name, b.Name); d != 0 {
+		return d
+	}
+	return strings.Compare(a.ID, b.ID)
+}
+
 // FenceStatus is one entry of GET /geofences/status.
 type FenceStatus struct {
 	ID        int           `json:"id"`
@@ -268,9 +289,20 @@ type location struct {
 	lat, lon float64
 }
 
+// CompareNames orders display names like Postgres ORDER BY on text under a linguistic collation
+// (case-insensitive first, then case; ties broken bytewise so the order is total). Names now come
+// from the collector, so sorting by them happens in Go.
+func CompareNames(a, b string) int {
+	if d := collate.New(language.Und).CompareString(a, b); d != 0 {
+		return d
+	}
+	return strings.Compare(a, b)
+}
+
 // LoadStatus computes, for each listed geofence, the active CAP alerts (monitored countries + GDACS)
-// whose areas overlap it, the tracked cities inside it and the watched assets inside it.
-func LoadStatus(ctx context.Context, db *pgxpool.Pool, at time.Time) (Status, error) {
+// whose areas overlap it, the tracked cities inside it and the watched assets inside it. names maps
+// asset_id → display name (an asset without one shows its id).
+func LoadStatus(ctx context.Context, db *pgxpool.Pool, at time.Time, names map[string]string) (Status, error) {
 	fences, err := Listed(ctx, db)
 	if err != nil {
 		return Status{}, err
@@ -292,10 +324,9 @@ func LoadStatus(ctx context.Context, db *pgxpool.Pool, at time.Time) (Status, er
 		return Status{}, err
 	}
 	rows, err = db.Query(ctx,
-		`SELECT s.fence_id, s.asset_id AS id, COALESCE(a.name, s.asset_id) AS name, s.since
+		`SELECT s.fence_id, s.asset_id AS id, s.since
 		 FROM asset_fence_state s JOIN geofences g ON g.id = s.fence_id AND g.watch_assets
-		 LEFT JOIN ramus_assets_v a USING (asset_id)
-		 WHERE s.inside ORDER BY name`)
+		 WHERE s.inside`)
 	if err != nil {
 		return Status{}, err
 	}
@@ -305,12 +336,16 @@ func LoadStatus(ctx context.Context, db *pgxpool.Pool, at time.Time) (Status, er
 	}
 	assets, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (assetRow, error) {
 		var a assetRow
-		err := row.Scan(&a.fenceID, &a.ID, &a.Name, (*time.Time)(&a.Since))
+		err := row.Scan(&a.fenceID, &a.ID, (*time.Time)(&a.Since))
 		return a, err
 	})
 	if err != nil {
 		return Status{}, err
 	}
+	for i := range assets {
+		assets[i].AssetInside = assets[i].AssetInside.named(names)
+	}
+	slices.SortStableFunc(assets, func(a, b assetRow) int { return compareInside(a.AssetInside, b.AssetInside) })
 
 	out := Status{At: openmeteo.ISOString(at), Fences: make([]FenceStatus, 0, len(fences))}
 	for _, f := range fences {

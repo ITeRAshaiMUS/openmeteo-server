@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"openmeteo-server/internal/config"
+	"openmeteo-server/internal/geofence"
 	"openmeteo-server/internal/notify/store"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -115,6 +117,69 @@ func shipAlertsIDs(rows []map[string]any) {
 	}
 }
 
+// shipAlertsNames sets ship_name: the asset's display name, else client_id (asset names come from
+// the collector, so this is done here rather than joined in SQL).
+func shipAlertsNames(rows []map[string]any, names map[string]string) {
+	for _, row := range rows {
+		row["ship_name"] = row["client_id"]
+		if id, ok := row["asset_id"].(string); ok {
+			if n, ok := names[id]; ok {
+				row["ship_name"] = n
+			}
+		}
+	}
+}
+
+// shipFacetNames turns the per-ship rows (id, assets, mine, total, firing) into the facet entries:
+// name is the greatest display name of the ship's assets (max() in SQL), else the ship id; ordered
+// by mine first, then name (NULL last, as Postgres), then id so ties are stable.
+func shipFacetNames(rows []map[string]any, names map[string]string) {
+	for _, row := range rows {
+		var name any
+		var ids []string
+		switch v := row["assets"].(type) {
+		case []any:
+			for _, id := range v {
+				s, _ := id.(string)
+				ids = append(ids, s)
+			}
+		case []string:
+			ids = v
+		}
+		for _, id := range ids {
+			if n, ok := names[id]; ok {
+				if cur, ok := name.(string); !ok || geofence.CompareNames(n, cur) > 0 {
+					name = n
+				}
+			}
+		}
+		if name == nil {
+			name = row["id"]
+		}
+		delete(row, "assets")
+		row["name"] = name
+	}
+	str := func(v any) string { s, _ := v.(string); return s }
+	slices.SortStableFunc(rows, func(a, b map[string]any) int {
+		if ma, mb := a["mine"] == true, b["mine"] == true; ma != mb {
+			if ma {
+				return -1
+			}
+			return 1
+		}
+		if na, nb := a["name"] == nil, b["name"] == nil; na != nb {
+			if na {
+				return 1
+			}
+			return -1
+		}
+		if d := geofence.CompareNames(str(a["name"]), str(b["name"])); d != 0 {
+			return d
+		}
+		return strings.Compare(str(a["id"]), str(b["id"]))
+	})
+}
+
 // GET /ship-alerts?status=firing|resolved|all&level=CRITICAL,WARNING&key=ONAC_OFF&ship=citra55&mine=1
 //
 //	&from=<date>&to=<date>&q=<text>&limit=&offset=
@@ -136,8 +201,7 @@ func (sr *shipAlertsRoutes) list(w http.ResponseWriter, r *http.Request) error {
 	g, ctx := errgroup.WithContext(r.Context())
 	g.Go(func() (err error) {
 		items, err = queryMaps(ctx, sr.db, fmt.Sprintf(
-			`SELECT s.*, COALESCE(v.name, s.client_id) AS ship_name
-			 FROM ship_alerts s LEFT JOIN ramus_assets_v v ON v.asset_id = s.asset_id
+			`SELECT s.* FROM ship_alerts s
 			 %s
 			 ORDER BY %s s.last_fired_at DESC, s.id DESC
 			 LIMIT %d OFFSET %d`, whereSQL, order, limit, offset), params...)
@@ -150,6 +214,7 @@ func (sr *shipAlertsRoutes) list(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	shipAlertsIDs(items)
+	shipAlertsNames(items, assetNames(r.Context(), sr.db))
 	lastSync, lastError := jobs().ShipAlertsState(r.Context())
 	var source *string
 	if u := config.Get().ShipAlerts.URL; u != "" {
@@ -171,10 +236,10 @@ func (sr *shipAlertsRoutes) facets(w http.ResponseWriter, r *http.Request) error
 	g, ctx := errgroup.WithContext(r.Context())
 	g.Go(func() (err error) {
 		ships, err = queryMaps(ctx, sr.db,
-			`SELECT s.client_id AS id, COALESCE(max(v.name), s.client_id) AS name, bool_or(s.asset_id IS NOT NULL) AS mine,
-			        count(*)::int AS total, count(*) FILTER (WHERE s.status = 'firing')::int AS firing
-			 FROM ship_alerts s LEFT JOIN ramus_assets_v v ON v.asset_id = s.asset_id
-			 GROUP BY s.client_id ORDER BY bool_or(s.asset_id IS NOT NULL) DESC, name`)
+			`SELECT client_id AS id, array_agg(DISTINCT asset_id) FILTER (WHERE asset_id IS NOT NULL) AS assets,
+			        bool_or(asset_id IS NOT NULL) AS mine,
+			        count(*)::int AS total, count(*) FILTER (WHERE status = 'firing')::int AS firing
+			 FROM ship_alerts GROUP BY client_id`)
 		return
 	})
 	g.Go(func() (err error) {
@@ -187,6 +252,7 @@ func (sr *shipAlertsRoutes) facets(w http.ResponseWriter, r *http.Request) error
 	if err := g.Wait(); err != nil {
 		return err
 	}
+	shipFacetNames(ships, assetNames(r.Context(), sr.db))
 	writeJSON(w, http.StatusOK, struct {
 		Ships []map[string]any `json:"ships"`
 		Keys  []map[string]any `json:"keys"`

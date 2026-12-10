@@ -2,6 +2,7 @@ package geofence
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -71,5 +72,26 @@ func TestFenceJSON(t *testing.T) {
 	a, _ := json.Marshal(ActiveAlert{ID: 3, FeedID: "f", Rings: [][]geo.XY{{{0, 0}}}})
 	if strings.Contains(string(a), "rings") || !strings.HasPrefix(string(a), `{"id":3,"event":null`) {
 		t.Fatalf("alert json %s", a)
+	}
+}
+
+func TestAssetsInsideOrder(t *testing.T) {
+	names := map[string]string{"a1": "KM Satu", "a2": "TB Dua Baru", "a4": "km satu"}
+	in := []AssetInside{{ID: "zz"}, {ID: "a2"}, {ID: "a4"}, {ID: "a1"}, {ID: "b0"}}
+	for i := range in {
+		in[i] = in[i].named(names)
+	}
+	slices.SortStableFunc(in, compareInside)
+	var got []string
+	for _, a := range in {
+		got = append(got, a.ID+"="+a.Name)
+	}
+	// Case-insensitive first (lower case before upper on a tie); a missing name shows the id.
+	want := "b0=b0,a4=km satu,a1=KM Satu,a2=TB Dua Baru,zz=zz"
+	if strings.Join(got, ",") != want {
+		t.Fatalf("got %s\nwant %s", strings.Join(got, ","), want)
+	}
+	if CompareNames("tiga03", "TB Dua Baru") <= 0 || CompareNames("a", "a") != 0 {
+		t.Fatal("CompareNames")
 	}
 }

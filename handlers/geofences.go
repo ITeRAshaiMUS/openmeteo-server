@@ -336,7 +336,7 @@ func (a *fenceAPI) status(w http.ResponseWriter, r *http.Request) error {
 	if atp != nil {
 		at = *atp
 	}
-	out, err := geofence.LoadStatus(r.Context(), a.db, at)
+	out, err := geofence.LoadStatus(r.Context(), a.db, at, assetNames(r.Context(), a.db))
 	if err != nil {
 		return err
 	}
