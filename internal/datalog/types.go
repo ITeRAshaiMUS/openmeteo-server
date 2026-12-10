@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"regexp"
 	"strings"
@@ -39,6 +40,20 @@ type JSTime time.Time
 
 // MarshalJSON writes the time as toISOString does.
 func (t JSTime) MarshalJSON() ([]byte, error) { return json.Marshal(ISO(time.Time(t))) }
+
+// UnmarshalJSON reads the ISO string back (entities arrive through the collector's Read API).
+func (t *JSTime) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err != nil {
+		return err
+	}
+	p, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil {
+		return err
+	}
+	*t = JSTime(p)
+	return nil
+}
 
 // ISO is Date.prototype.toISOString.
 func ISO(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
@@ -98,9 +113,22 @@ type DataSource interface {
 	Rows(ctx context.Context, q RowQuery) (RowPage, error)
 }
 
-// Sources are the registered sources, in the order the panel lists them.
-func Sources(db *pgxpool.Pool) []DataSource {
-	return []DataSource{&assetSource{db: db}, &weatherSource{db: db}}
+// Store reads the collection-owned tables (weather_readings, ramus_readings, asset_weather...).
+// readstore implements it (in-process, or through the collector's Read API in MODE=backend); the
+// sources only query backend-owned tables (locations) themselves.
+type Store interface {
+	// DatalogRows is a page of rows of a source ("weather" or "assets").
+	DatalogRows(ctx context.Context, source string, q RowQuery) (RowPage, error)
+	// DatalogAssetEntities is the assets source's entity list.
+	DatalogAssetEntities(ctx context.Context) ([]Entity, error)
+	// DatalogWeatherLastTimes maps location id → newest weather_readings.fetched_at (ISO).
+	DatalogWeatherLastTimes(ctx context.Context) (map[string]string, error)
+}
+
+// Sources are the registered sources, in the order the panel lists them. db is the backend
+// database (locations); readings come from rd.
+func Sources(db *pgxpool.Pool, rd Store) []DataSource {
+	return []DataSource{&assetSource{rd: rd}, &weatherSource{db: db, rd: rd}}
 }
 
 // Values is a row's values with the keys in insertion order (a JavaScript object).
@@ -155,6 +183,37 @@ func (v Values) MarshalJSON() ([]byte, error) {
 	}
 	b.WriteByte('}')
 	return b.Bytes(), nil
+}
+
+// UnmarshalJSON reads an object of scalar values keeping the key order (rows arrive through the
+// collector's Read API; the CSV columns and the JSON object follow this order).
+func (v *Values) UnmarshalJSON(b []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if d, ok := tok.(json.Delim); !ok || d != '{' {
+		return fmt.Errorf("datalog values: want an object, got %v", tok)
+	}
+	*v = NewValues()
+	for dec.More() {
+		kt, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		k, _ := kt.(string)
+		x, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		if _, ok := x.(json.Delim); ok {
+			return fmt.Errorf("datalog values: %q is not a scalar", k)
+		}
+		v.Set(k, x) // float64, string, bool or nil
+	}
+	_, err = dec.Token()
+	return err
 }
 
 var camelRE = regexp.MustCompile(`([a-z0-9])([A-Z])`)

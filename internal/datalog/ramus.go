@@ -14,7 +14,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"golang.org/x/sync/errgroup"
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
 
@@ -220,11 +219,11 @@ func WeatherCodeName(code float64) string {
 	return "Code " + numString(code)
 }
 
-type assetSource struct{ db *pgxpool.Pool }
+type assetSource struct{ rd Store }
 
 func (s *assetSource) Info() Info {
 	return Info{
-		ID:          "assets",
+		ID:          SourceAssets,
 		Name:        "Assets",
 		Description: "Asset telemetry (GPS, engines, generators, fuel flow) with the weather at the asset's position, one row per minute",
 		EntityLabel: "Asset",
@@ -233,21 +232,19 @@ func (s *assetSource) Info() Info {
 }
 
 func (s *assetSource) Entities(ctx context.Context) ([]Entity, error) {
-	return queryEntities(ctx, s.db,
-		`SELECT a.asset_id AS id, COALESCE(a.name, a.asset_id) AS name, a.asset_type AS subtitle,
-		        a.company_name AS "group",
-		        (SELECT max(time) FROM ramus_readings r WHERE r.asset_id = a.asset_id) AS "lastTime",
-		        (g.data->>'latitude')::float8 AS lat, (g.data->>'longitude')::float8 AS lon
-		 FROM ramus_assets_v a
-		 LEFT JOIN LATERAL (
-		   SELECT data FROM ramus_readings r
-		   WHERE r.asset_id = a.asset_id AND r.section = 'gps' AND r.data ? 'latitude'
-		   ORDER BY time DESC LIMIT 1
-		 ) g ON true
-		 ORDER BY a.company_name NULLS LAST, a.name NULLS LAST, a.asset_id`)
+	return s.rd.DatalogAssetEntities(ctx)
 }
 
-// queryEntities scans rows of id, name, subtitle, group, lastTime, lat, lon (by column name).
+func (s *assetSource) Rows(ctx context.Context, q RowQuery) (RowPage, error) {
+	return s.rd.DatalogRows(ctx, SourceAssets, q)
+}
+
+// QueryEntities runs sql and scans its rows of id, name, subtitle, group, lastTime, lat, lon (by
+// column name; absent ones stay nil).
+func QueryEntities(ctx context.Context, db *pgxpool.Pool, sql string) ([]Entity, error) {
+	return queryEntities(ctx, db, sql)
+}
+
 func queryEntities(ctx context.Context, db *pgxpool.Pool, sql string) ([]Entity, error) {
 	rows, err := db.Query(ctx, sql)
 	if err != nil {
@@ -281,68 +278,42 @@ func queryEntities(ctx context.Context, db *pgxpool.Pool, sql string) ([]Entity,
 	return list, nil
 }
 
-// Rows merges every device section into one row per vessel and minute.
-func (s *assetSource) Rows(ctx context.Context, q RowQuery) (RowPage, error) {
-	const keys = `SELECT DISTINCT asset_id, time FROM ramus_readings
-	              WHERE asset_id = ANY($1::text[]) AND time BETWEEN $2 AND $3`
-	type reading struct {
-		assetID, section string
-		time             time.Time
-		data             []byte
-	}
-	var page []reading
-	var total int
-	g, gctx := errgroup.WithContext(ctx)
-	g.Go(func() error {
-		rows, err := s.db.Query(gctx,
-			`WITH k AS (`+keys+` ORDER BY time DESC, asset_id LIMIT $4 OFFSET $5)
-			 SELECT r.asset_id, r.time, r.section, r.data::text
-			 FROM ramus_readings r JOIN k USING (asset_id, time)
-			 ORDER BY r.time DESC, r.asset_id`,
-			q.EntityIDs, q.From, q.To, q.Limit, q.Offset)
-		if err != nil {
-			return err
-		}
-		page, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (reading, error) {
-			var r reading
-			var data string
-			err := row.Scan(&r.assetID, &r.time, &r.section, &data)
-			r.data = []byte(data)
-			return r, err
-		})
-		return err
-	})
-	g.Go(func() error {
-		return s.db.QueryRow(gctx, `SELECT count(*)::int AS n FROM (`+keys+`) x`, q.EntityIDs, q.From, q.To).Scan(&total)
-	})
-	if err := g.Wait(); err != nil {
-		return RowPage{}, err
-	}
+// AssetReading is one ramus_readings row of a page.
+type AssetReading struct {
+	AssetID, Section string
+	Time             time.Time
+	Data             []byte // the jsonb as text
+}
 
+// AssetRows builds the assets source's page: every device section merged into one row per vessel
+// and minute. page holds the readings of the page's (asset, time) keys, newest first; total counts
+// the keys in the whole range. weather returns the asset_weather rows (column → value as pgx scans
+// them) of the page's assets between the hour of first and last.
+func AssetRows(page []AssetReading, total int, weather func(first, last time.Time) ([]map[string]any, error)) (RowPage, error) {
 	var order []string
 	rows := map[string]*Row{}
 	var sections []string
 	bySection := map[string][]Values{}
 	for _, r := range page {
-		t := ISO(r.time)
-		id := r.assetID + "|" + t
+		t := ISO(r.Time)
+		id := r.AssetID + "|" + t
 		row, ok := rows[id]
 		if !ok {
-			row = &Row{Time: t, EntityID: r.assetID, Values: NewValues()}
+			row = &Row{Time: t, EntityID: r.AssetID, Values: NewValues()}
 			rows[id] = row
 			order = append(order, id)
 		}
-		flat, err := FlattenReadingJSON(r.section, r.data)
+		flat, err := FlattenReadingJSON(r.Section, r.Data)
 		if err != nil {
 			return RowPage{}, err
 		}
-		if _, ok := bySection[r.section]; !ok {
-			sections = append(sections, r.section)
+		if _, ok := bySection[r.Section]; !ok {
+			sections = append(sections, r.Section)
 		}
-		bySection[r.section] = append(bySection[r.section], flat)
+		bySection[r.Section] = append(bySection[r.Section], flat)
 		for _, k := range flat.Keys() {
 			v, _ := flat.Get(k)
-			row.Values.Set(r.section+"."+k, v)
+			row.Values.Set(r.Section+"."+k, v)
 		}
 	}
 
@@ -381,14 +352,7 @@ func (s *assetSource) Rows(ctx context.Context, q RowQuery) (RowPage, error) {
 		sort.Strings(times)
 		first, _ := time.Parse(time.RFC3339Nano, times[0])
 		last, _ := time.Parse(time.RFC3339Nano, times[len(times)-1])
-		wrows, err := s.db.Query(ctx,
-			`SELECT * FROM asset_weather
-			 WHERE asset_id = ANY($1::text[]) AND time BETWEEN date_trunc('hour', $2::timestamptz) AND $3`,
-			q.EntityIDs, first, last)
-		if err != nil {
-			return RowPage{}, err
-		}
-		wx, err := pgx.CollectRows(wrows, pgx.RowToMap)
+		wx, err := weather(first, last)
 		if err != nil {
 			return RowPage{}, err
 		}

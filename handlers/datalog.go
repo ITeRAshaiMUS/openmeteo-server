@@ -8,6 +8,7 @@ package handlers
 //	GET /datalog/{source}/rows?entity=id1,id2&from=&to=&limit=&offset=[&format=csv&day=YYYY-MM-DD]
 
 import (
+	"context"
 	"net/http"
 	"regexp"
 	"slices"
@@ -22,10 +23,26 @@ import (
 
 // RegisterDatalog registers the Data log routes on mux.
 func RegisterDatalog(mux *http.ServeMux, db *pgxpool.Pool) {
-	d := &dlogAPI{sources: datalog.Sources(db)}
+	d := &dlogAPI{sources: datalog.Sources(db, dlogStore{db})}
 	mux.HandleFunc("GET /datalog/sources", handle(d.list))
 	mux.HandleFunc("GET /datalog/{source}/entities", handle(d.entities))
 	mux.HandleFunc("GET /datalog/{source}/rows", handle(d.rows))
+}
+
+// dlogStore reads the readings through the Reader in use at request time (readerFor), so the
+// sources follow SetReader.
+type dlogStore struct{ db *pgxpool.Pool }
+
+func (s dlogStore) DatalogRows(ctx context.Context, source string, q datalog.RowQuery) (datalog.RowPage, error) {
+	return readerFor(s.db).DatalogRows(ctx, source, q)
+}
+
+func (s dlogStore) DatalogAssetEntities(ctx context.Context) ([]datalog.Entity, error) {
+	return readerFor(s.db).DatalogAssetEntities(ctx)
+}
+
+func (s dlogStore) DatalogWeatherLastTimes(ctx context.Context) (map[string]string, error) {
+	return readerFor(s.db).DatalogWeatherLastTimes(ctx)
 }
 
 type dlogAPI struct{ sources []datalog.DataSource }

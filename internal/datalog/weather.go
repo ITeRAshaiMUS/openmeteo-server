@@ -14,7 +14,14 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
-var weatherCityColumns = func() []Column {
+// Source ids (DataSource.Info().ID), as Store.DatalogRows takes them.
+const (
+	SourceWeather = "weather"
+	SourceAssets  = "assets"
+)
+
+// CityColumns are the weather source's columns: the weather_readings columns of the same names.
+var CityColumns = func() []Column {
 	cols := []Column{
 		{Key: "temperature_2m", Label: "Temperature", Unit: "°C"},
 		{Key: "apparent_temperature", Label: "Feels like", Unit: "°C"},
@@ -30,11 +37,14 @@ var weatherCityColumns = func() []Column {
 	return cols
 }()
 
-type weatherSource struct{ db *pgxpool.Pool }
+type weatherSource struct {
+	db *pgxpool.Pool // locations (backend-owned)
+	rd Store
+}
 
 func (s *weatherSource) Info() Info {
 	return Info{
-		ID:          "weather",
+		ID:          SourceWeather,
 		Name:        "City weather",
 		Description: "Hourly weather readings stored for tracked cities (includes forecast hours)",
 		EntityLabel: "City",
@@ -42,14 +52,52 @@ func (s *weatherSource) Info() Info {
 	}
 }
 
+// Entities are the locations, each with the time of its newest stored reading.
 func (s *weatherSource) Entities(ctx context.Context) ([]Entity, error) {
-	return queryEntities(ctx, s.db,
-		`SELECT l.id::text AS id, l.name, l.admin1 AS subtitle, l.country AS "group", l.latitude AS lat, l.longitude AS lon,
-		        (SELECT max(fetched_at) FROM weather_readings w WHERE w.location_id = l.id) AS "lastTime"
-		 FROM locations l ORDER BY l.country NULLS LAST, l.name`)
+	var list []Entity
+	var last map[string]string
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() (err error) {
+		list, err = queryEntities(gctx, s.db,
+			`SELECT l.id::text AS id, l.name, l.admin1 AS subtitle, l.country AS "group", l.latitude AS lat, l.longitude AS lon
+			 FROM locations l ORDER BY l.country NULLS LAST, l.name`)
+		return err
+	})
+	g.Go(func() (err error) {
+		last, err = s.rd.DatalogWeatherLastTimes(gctx)
+		return err
+	})
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	for i := range list {
+		iso, ok := last[list[i].ID]
+		if !ok {
+			continue
+		}
+		t, err := time.Parse(time.RFC3339Nano, iso)
+		if err != nil {
+			return nil, err
+		}
+		jt := JSTime(t)
+		list[i].LastTime = &jt
+	}
+	return list, nil
 }
 
-// cityIDs is q.entityIds.map(Number).filter(Number.isInteger).
+// CityIDs is q.entityIds.map(Number).filter(Number.isInteger), failing like Postgres' int cast
+// when one is out of range.
+func CityIDs(entityIDs []string) ([]int64, error) {
+	ids := make([]int64, 0, len(entityIDs))
+	for _, n := range cityIDs(entityIDs) {
+		if n > math.MaxInt32 || n < math.MinInt32 {
+			return nil, fmt.Errorf(`value "%s" is out of range for type integer`, numString(n))
+		}
+		ids = append(ids, int64(n))
+	}
+	return ids, nil
+}
+
 func cityIDs(ids []string) []float64 {
 	out := []float64{}
 	for _, s := range ids {
@@ -61,69 +109,29 @@ func cityIDs(ids []string) []float64 {
 }
 
 func (s *weatherSource) Rows(ctx context.Context, q RowQuery) (RowPage, error) {
-	ids := make([]int64, 0, len(q.EntityIDs))
-	for _, n := range cityIDs(q.EntityIDs) {
-		if n > math.MaxInt32 || n < math.MinInt32 {
-			return RowPage{}, fmt.Errorf(`value "%s" is out of range for type integer`, numString(n))
+	return s.rd.DatalogRows(ctx, SourceWeather, q)
+}
+
+// CityValues are a weather_readings row's values, in column order.
+func CityValues(temp, app, hum, prec, wind, dir *float64, code *int32) Values {
+	v := NewValues()
+	for _, kv := range []struct {
+		k string
+		p *float64
+	}{{"temperature_2m", temp}, {"apparent_temperature", app}, {"relative_humidity_2m", hum},
+		{"precipitation", prec}, {"wind_speed_10m", wind}, {"wind_direction_10m", dir}} {
+		if kv.p == nil {
+			v.Set(kv.k, nil)
+		} else {
+			v.Set(kv.k, *kv.p)
 		}
-		ids = append(ids, int64(n))
 	}
-	cols := make([]string, len(weatherCityColumns))
-	for i, c := range weatherCityColumns {
-		cols[i] = c.Key
+	if code == nil {
+		v.Set("weather_code", nil)
+	} else {
+		v.Set("weather_code", float64(*code))
 	}
-	var rows []Row
-	var total int
-	g, gctx := errgroup.WithContext(ctx)
-	g.Go(func() error {
-		res, err := s.db.Query(gctx,
-			`SELECT location_id, time, `+strings.Join(cols, ", ")+` FROM weather_readings
-			 WHERE location_id = ANY($1::int[]) AND time BETWEEN $2 AND $3
-			 ORDER BY time DESC, location_id LIMIT $4 OFFSET $5`,
-			ids, q.From, q.To, q.Limit, q.Offset)
-		if err != nil {
-			return err
-		}
-		defer res.Close()
-		rows = []Row{}
-		for res.Next() {
-			var loc int32
-			var t time.Time
-			var temp, app, hum, prec, wind, dir *float64
-			var code *int32
-			if err := res.Scan(&loc, &t, &temp, &app, &hum, &prec, &wind, &dir, &code); err != nil {
-				return err
-			}
-			v := NewValues()
-			for _, kv := range []struct {
-				k string
-				p *float64
-			}{{"temperature_2m", temp}, {"apparent_temperature", app}, {"relative_humidity_2m", hum},
-				{"precipitation", prec}, {"wind_speed_10m", wind}, {"wind_direction_10m", dir}} {
-				if kv.p == nil {
-					v.Set(kv.k, nil)
-				} else {
-					v.Set(kv.k, *kv.p)
-				}
-			}
-			if code == nil {
-				v.Set("weather_code", nil)
-			} else {
-				v.Set("weather_code", float64(*code))
-			}
-			rows = append(rows, Row{Time: ISO(t), EntityID: strconv.Itoa(int(loc)), Values: v})
-		}
-		return res.Err()
-	})
-	g.Go(func() error {
-		return s.db.QueryRow(gctx,
-			`SELECT count(*)::int AS n FROM weather_readings WHERE location_id = ANY($1::int[]) AND time BETWEEN $2 AND $3`,
-			ids, q.From, q.To).Scan(&total)
-	})
-	if err := g.Wait(); err != nil {
-		return RowPage{}, err
-	}
-	return RowPage{Columns: weatherCityColumns, Rows: rows, Total: total}, nil
+	return v
 }
 
 // --- JavaScript conversions ------------------------------------------------------------------------
