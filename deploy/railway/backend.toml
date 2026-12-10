@@ -1,0 +1,13 @@
+"$schema" = "https://railway.com/railway.schema.json"
+
+# Mentari backend (public API + web client). Service variables: see README.md (MODE=backend).
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+watchPatterns = ["**/*.go", "go.mod", "go.sum", "internal/**", "Dockerfile", ".dockerignore", "deploy/railway/backend.toml"]
+
+[deploy]
+healthcheckPath = "/health"
+healthcheckTimeout = 120
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 10

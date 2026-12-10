@@ -12,8 +12,8 @@ One binary, four modes, picked by `MODE`:
 |---|---|---|
 | `all` (default) | Public API + every scheduler. Today's single process; Mentari works unchanged. | `PORT` (4000) |
 | `backend` | Public API only, no schedulers. Jobs go to collector/alerts over HTTP. | `PORT` (4000) |
-| `collector` | Weather, field grid, tides, RAMUS ingest, asset weather, port import + collector API | `COLLECTOR_PORT` (8091) |
-| `alerts` | CAP ingest, notifications, ship alerts, zone checks + alert API | `ALERTS_PORT` (8092) |
+| `collector` | Weather, field grid, tides, RAMUS ingest, asset weather, port import + collector API | `COLLECTOR_PORT`, else `PORT`, else 8091 |
+| `alerts` | CAP ingest, notifications, ship alerts, zone checks + alert API | `ALERTS_PORT`, else `PORT`, else 8092 |
 
 ```sh
 go run .                    # MODE from env, default all
@@ -179,7 +179,11 @@ Needs `go`, `curl`, `jq`, `openssl`. Prints PASS/FAIL per check (health, collect
 
 ## Deploy
 
-No Dockerfile here; it lives in `../open-meteo-app`. To deploy the split, run the same image three times with `MODE=collector`, `MODE=alerts` and `MODE=backend`, one `DATABASE_URL`, and `COLLECTOR_URL` / `ALERTS_URL` pointing at the internal hostnames (e.g. `http://collector:8091`). Only the backend's `PORT` is published. Until then, `MODE=all` (the default) deploys exactly as today.
+The root `Dockerfile` builds one image: the Go server (every mode) plus the web client, built from `open-meteo-app` (git fetch of `CLIENT_REPO`@`CLIENT_REF`, private repo so a `CLIENT_GIT_TOKEN` is needed; or a local checkout via `--build-context`). Run it three times with `MODE=backend`, `MODE=collector` and `MODE=alerts`, one `DATABASE_URL`, and `COLLECTOR_URL` / `ALERTS_URL` pointing at the private hostnames. Only the backend gets a public domain. `MODE=all` (the default) still deploys as one service.
+
+With `MODE=collector` / `MODE=alerts` and no `COLLECTOR_PORT` / `ALERTS_PORT`, the service listens on `PORT` when set (Railway injects it), else 8091 / 8092. `cmd/collector` and `cmd/alerts` do not set `MODE`, so locally they keep 8091 / 8092 even when `.env` sets `PORT`.
+
+Railway: config-as-code per service in [`deploy/railway/`](../../deploy/railway/) (`backend.toml`, `collector.toml`, `alerts.toml`); variables per service, staging steps, the production cutover order, verification, rollback and the CLI commands are in [`deploy/railway/README.md`](../../deploy/railway/README.md).
 
 ## Known gaps in Phase 1
 
@@ -193,7 +197,7 @@ No Dockerfile here; it lives in `../open-meteo-app`. To deploy the split, run th
 - **`DELETE /locations` relies on the FK cascade** to `weather_readings` and `collection_runs`, so it only works while the database is shared.
 - **New tables are readable by every role** (default privileges grant SELECT): add a collection table to the `REVOKE` in roles.sql by hand.
 - **Same repo and module.** Separate repo later.
-- **No Dockerfile in this repo**, so the three-service deploy is not scripted yet.
+- **The web client is built from another repo** (`open-meteo-app`, fetched at image build time): a client-only change does not trigger a deploy, and the build needs a GitHub token. The Dockerfile and Railway config now live in this repo ([`deploy/railway/`](../../deploy/railway/)); the cutover itself is still manual.
 
 ## Done when
 
@@ -207,5 +211,6 @@ From the design: _Mentari backend has no schedulers left and reads only through 
 | Backend reads collection data only through a Read API | Done (`GET /read/...`; guarded by `TestBackendReadsOnlyThroughReadAPI`) |
 | Backend DB role without access to collection data | Script written (`REVOKE` on collection tables); usable with `MIGRATE=false` (applied by hand) |
 | Internal API auth | Done (`INTERNAL_TOKEN`) |
-| Separate repo and deploy | Not started |
+| Separate deploy | Dockerfile + Railway config written (`deploy/railway/`); cutover not done |
+| Separate repo | Not started |
 | `RAMUS_RETENTION_DAYS` = 0 | Done |

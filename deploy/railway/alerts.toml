@@ -1,0 +1,14 @@
+"$schema" = "https://railway.com/railway.schema.json"
+
+# Mentari alerts (MODE=alerts). Private network only: no public domain. Only GET /health answers
+# without INTERNAL_TOKEN, which is what the healthcheck probes. Keep 1 replica (schedulers).
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+watchPatterns = ["**/*.go", "go.mod", "go.sum", "internal/**", "Dockerfile", ".dockerignore", "deploy/railway/alerts.toml"]
+
+[deploy]
+healthcheckPath = "/health"
+healthcheckTimeout = 120
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 10

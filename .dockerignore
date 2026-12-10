@@ -1,0 +1,16 @@
+# Only the Go sources go into the build context; the client comes from CLIENT_REPO.
+.git
+.claude
+.env
+.env.*
+/server
+/ports-import
+*.test
+*.out
+client
+tile-cache
+docs
+deploy
+bench-report-*.md
+**/*_test.go
+**/testdata
