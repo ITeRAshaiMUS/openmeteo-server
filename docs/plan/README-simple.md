@@ -52,6 +52,129 @@ Belum:
 4. Pindahkan bacaan alerts ke Read API.
 5. Baru mulai Fase 2 (TimescaleDB + tabel `positions` + AIS).
 
+## 7. Alur data: dulu, sekarang, nanti
+
+### 7a. Dulu / production hari ini (`MODE=all`, 1 program)
+
+```
+ SUMBER                         1 PROGRAM MENTARI                    DATABASE (1 PostgreSQL)
+ ─────────────────────────      ──────────────────────────────       ───────────────────────
+ RAMUS Open API   (10 mnt) ──▶  job RAMUS ingest          ───────▶  ramus_readings (JSONB)
+ Open-Meteo       (180 mnt) ─▶  job grid angin/ombak      ───────▶  field_points
+ Open-Meteo marine(180 mnt) ─▶  job pasang surut          ───────▶  grid sea level
+ (dari DB sendiri)(30 mnt)  ─▶  job cuaca di kapal        ───────▶  asset_weather
+ Open-Meteo       (60 mnt)  ─▶  job cuaca kota            ───────▶  weather_readings
+ Endpoint alarm kapal (60 s)▶  job alarm kapal           ───────▶  ship_alerts
+ BMKG/GDACS/WMO   (10 mnt)  ─▶  job CAP                   ───────▶  cap_alerts
+ (dari DB sendiri)(10 mnt)  ─▶  job aturan + zona         ───────▶  notifications
+
+ Browser user  ◀──────────▶  API web (di program yang sama)  ◀──▶  baca semua tabel langsung
+```
+
+Contoh 1 titik posisi kapal:
+1. Tiap 10 menit job RAMUS panggil API, ambil data per menit (15 menit terakhir diambil ulang buat data telat).
+2. Disimpan ke `ramus_readings`: 1 baris JSONB per kapal, per bagian (GPS, mesin, BBM), per menit.
+3. Tiap 30 menit job cuaca-di-kapal ambil grid `field_points`, dicampur di posisi kapal per jam → `asset_weather`.
+4. Tiap 10 menit job aturan cek kapal/zona → bikin `notifications` (lonceng).
+5. User buka peta → API baca DB langsung. ETA dihitung saat diminta: jarak rute ÷ kecepatan
+   (kecepatan ketik manual, else SOG, else rata-rata 6 jam, else 10 knot).
+
+### 7b. Sekarang (branch `phase1-split`, 3 proses, DB masih 1)
+
+```
+                 ┌─────────────── COLLECTOR :8091 ───────────────┐
+ RAMUS API ────▶ │ RAMUS ingest, cuaca kota, grid, pasang surut, │ ── tulis ──▶ tabel data
+ Open-Meteo ───▶ │ cuaca di kapal, import pelabuhan              │              (ramus_readings,
+                 │ + Read API  GET /read/...                     │ ◀─ baca ──   field_points, ...)
+                 └───────┬───────────────────────▲──────────────┘
+          webhook        │                       │ GET /read/...  (baca data)
+          "ramus-ingested"                       │ POST /collect-all, /ramus/sync ... (suruh kerja)
+                         ▼                       │
+                 ┌──── ALERTS :8092 ────┐   ┌────┴──── BACKEND :4000 ────┐
+ CAP feeds ────▶ │ CAP, alarm kapal,    │   │ API publik, TANPA jadwal   │ ◀──▶ Browser user
+ Alarm kapal ──▶ │ aturan, cek zona,    │◀──│ POST /cap/ingest,          │
+                 │ notifikasi           │   │ /notifications/check ...   │
+                 └──────┬───────────────┘   └────┬───────────────────────┘
+                        │ tulis tabel alert       │ baca/tulis langsung HANYA tabel milik user:
+                        │ + masih BACA tabel      │ lokasi, geofence, rules, settings, notifikasi
+                        │ collector langsung (gap)│
+                        ▼                         ▼
+                    ─────────── 1 PostgreSQL yang sama ───────────
+```
+
+Bedanya dengan dulu:
+- Sumber data sama, jadwal sama. Yang pindah cuma **siapa** yang menjalankan.
+- Backend tidak lagi nyentuh tabel data (cuaca/kapal). Mau data → tanya Collector lewat `/read/...`.
+- Backend mau "collect sekarang" → kirim POST ke Collector/Alerts, bukan jalankan sendiri.
+- Setelah tarik RAMUS, Collector colek Alerts (webhook) biar cek zona. Kalau webhook hilang, Alerts tetap cek sendiri tiap 10 menit.
+- Isi tabel masih sama persis (`ramus_readings` JSONB, dll). ETA masih rumus lama.
+
+### 7c. Nanti (Fase 2–5)
+
+```
+ SUMBER                                  COLLECTOR (server sendiri, nanti Singapura)
+ ──────────────────────────              ─────────────────────────────────────────────────────────
+ RAMUS API (10 mnt)  ── fase 5 diganti ─▶ ┌───────────┐   ┌──────────────┐   ┌───────────────────┐
+ EMQX/MQTT push (1/mnt)                   │  INGEST   │──▶│ CEK KUALITAS │──▶│ positions         │ per kapal/menit
+ AIS aisstream.io (fase 2) ─────────────▶ │ baca per  │   │ (qc_flags)   │   │ ais_positions     │ kapal lain
+ Open-Meteo grid (3 jam) ───────────────▶ │ nama field│   └──────────────┘   │ ais_vessels       │
+ Pelabuhan GFW/UN-LOCODE/WPI ───────────▶ └─────┬─────┘                      │ weather_snapshots │ cuaca per jam
+ Rencana voyage (dari Backend) ─────────▶       │                            │ ports             │
+                                                ▼                            └─────────┬─────────┘
+                                      Arsip mentah JSONL harian                        │
+                                      (1 tahun, buat replay)                           ▼
+                                                                     ┌──────────────────────────────┐
+                                                                     │ VOYAGE BUILDER (tiap 5 mnt)  │
+                                                                     │ masuk/keluar pelabuhan       │
+                                                                     │ → port_calls → voyages       │
+                                                                     │ → voyage_points (+label,     │
+                                                                     │   +fitur cuaca/kecepatan)    │
+                                                                     └──────────────┬───────────────┘
+                                                                                    ▼
+                                                                     ┌──────────────────────────────┐
+                                                                     │ ETA                          │
+                                                                     │ 1. kecepatan belajar per rute│
+                                                                     │ 2. + waktu antri pelabuhan   │
+                                                                     │ 3. model ML (p10/p90)        │
+                                                                     │ → eta_predictions            │
+                                                                     │   (dinilai setelah tiba)     │
+                                                                     └──────────────┬───────────────┘
+                                                                                    │
+                       ┌────────────────────────────────────────────────────────────┤
+                       ▼ Read API + DB read-only                                    ▼ event MQTT/webhook
+              BACKEND Mentari / V5 ── peta, track, ETA ──▶ Browser        ALERTS (service sendiri)
+              (satu-satunya tulis: voyage_plans)                           voyage/departed, arrived, gap
+```
+
+Perjalanan 1 titik posisi kapal nanti:
+1. **Masuk.** Kapal kirim posisi per menit (awalnya tetap polling RAMUS, fase 5 push MQTT). Dibaca per nama field, bukan urutan kolom.
+2. **Arsip.** Pesan mentah disimpan ke file JSONL harian. Kalau logika berubah, semua bisa diputar ulang.
+3. **Cek kualitas.** Lat/lon 0, lompatan > 25 knot, jam device ngaco, GPS beku → diberi tanda di `qc_flags`, **tidak dihapus**. Data rusak total → dead-letter.
+4. **Simpan.** Ke `positions` (1 baris per kapal per menit, kolom rapi bukan JSONB). Disimpan **selamanya**, dikompres setelah 7 hari.
+5. **Potong jadi voyage.** Kapal masuk polygon pelabuhan + SOG < 1 knot ≥ 15 menit = sandar. Keluar > 3 knot = berangkat. Berangkat → sandar berikutnya = 1 `voyage`.
+6. **Label.** Begitu kapal tiba, tiap titik di voyage itu dapat `time_to_go_min = jam tiba − jam titik`. Ini "kunci jawaban" buat belajar.
+7. **Fitur.** Tiap titik ditempeli: sisa jarak sepanjang rute, rata-rata SOG 15/60 menit, RPM, angin/ombak/arus searah atau melawan kapal (dari `weather_snapshots` jam itu), jam lokal, kapal, rute.
+8. **Prediksi.** Kapal yang sedang jalan → hitung ETA dari data belajar → simpan ke `eta_predictions`. Setelah tiba, prediksi dinilai; model baru dipakai hanya kalau error-nya lebih kecil.
+9. **Keluar.** Backend baca lewat Read API. Alerts dapat event `voyage/departed`, `voyage/arrived`, `voyage/gap`.
+
+AIS (kapal lain) jalan di jalur sama tapi tabel sendiri (`ais_positions`, `ais_vessels`), jadi tidak menimpa data sensor kapal RAMUS. Gunanya: lebih banyak voyage buat belajar, hitung antrean di pelabuhan, tebak tujuan dari field destination, dan pembanding ETA yang diketik kru.
+
+### 7d. Ringkas: apa berubah
+
+| Hal | Dulu | Sekarang (Fase 1) | Nanti |
+|---|---|---|---|
+| Program | 1 | 3 proses, 1 repo | 3 service, repo & server terpisah |
+| Database | 1, dipakai semua | 1, backend tidak baca tabel data | Schema `collection` sendiri (TimescaleDB), cuma Collector yang tulis |
+| Data kapal masuk | Polling RAMUS 10 mnt | sama | Push MQTT tiap menit + AIS |
+| Bentuk simpan | `ramus_readings` JSONB | sama | `positions` kolom rapi + `qc_flags` |
+| Umur data kapal | dulu 90 hari | selamanya (`RETENTION_DAYS=0`) | selamanya, dikompres |
+| Cuaca | grid + cuaca di kapal | sama | `weather_snapshots` per jam, jadi fitur ETA |
+| Backend ambil data | SQL langsung | Read API `/read/...` | Read API + role DB read-only |
+| Alert | di program yang sama | service Alerts | service Alerts, dapat event voyage |
+| ETA | jarak ÷ kecepatan | sama | belajar dari voyage lama + cuaca + antrean, ada p10/p90 |
+
+Gambar resmi arsitektur: [ingestion-architecture.svg](ingestion-architecture.svg).
+
 ## Pertanyaan terbuka yang perlu dijawab bos/tim
 - Full armada (~60 kapal) atau sebagian dulu?
 - Open-Meteo gratis = non-komersial; perlu langganan berbayar?
