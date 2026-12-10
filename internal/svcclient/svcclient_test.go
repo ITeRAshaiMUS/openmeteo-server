@@ -233,3 +233,34 @@ func TestClientsSendToken(t *testing.T) {
 		t.Fatalf("alerts with token: %v", err)
 	}
 }
+
+func TestReadAssets(t *testing.T) {
+	srv := server(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method+" "+r.URL.Path != "GET /read/assets" || r.Header.Get("Authorization") != "Bearer tok" {
+			t.Errorf("request %s %s auth %q", r.Method, r.URL.Path, r.Header.Get("Authorization"))
+		}
+		w.Write([]byte(`[{"asset_id":"a1","name":"KM Satu","device_count":2}]`))
+	})
+	c := NewCollector(srv.URL, nil)
+	c.SetToken("tok")
+	rows, err := c.Assets(context.Background())
+	if err != nil || len(rows) != 1 || rows[0]["name"] != "KM Satu" || rows[0]["device_count"] != float64(2) {
+		t.Fatalf("assets %v %v", rows, err)
+	}
+}
+
+func TestReadUnavailable(t *testing.T) {
+	dead := httptest.NewServer(http.NotFoundHandler())
+	dead.Close()
+	_, err := NewCollector(dead.URL, nil).Assets(context.Background())
+	var ue *UnavailableError
+	if !errors.As(err, &ue) || ue.Service != "collector" {
+		t.Fatalf("want UnavailableError, got %T %v", err, err)
+	}
+	slow := server(t, func(w http.ResponseWriter, r *http.Request) { time.Sleep(200 * time.Millisecond) })
+	c := NewCollector(slow.URL, nil)
+	c.SetTimeouts(50*time.Millisecond, time.Second)
+	if _, err := c.Assets(context.Background()); !errors.As(err, &ue) || !strings.Contains(ue.Msg, "timed out") {
+		t.Fatalf("want timeout, got %v", err)
+	}
+}

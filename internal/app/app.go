@@ -91,6 +91,7 @@ func RunBackend(ctx context.Context) error {
 	}
 	defer db.Close()
 	handlers.SetJobs(remote)
+	handlers.SetReader(handlers.NewRemoteReader(cc))
 	handler := publicHandler(db, cfg)
 	srv := newServer(ctx, ":"+cfg.Port, handler)
 	log.Printf("API (backend mode, no schedulers) listening on http://localhost:%s (collector %s, alerts %s)",

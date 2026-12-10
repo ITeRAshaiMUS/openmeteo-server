@@ -16,6 +16,7 @@
 //	GET  /field/{type}/{step}/{tx}/{ty}  one field tile
 //	GET  /tides?lat=&lon=                tide series
 //	GET  /locations/{id}/tides           tide series of a stored location
+//	GET  /read/...                       the Read API (internal/readapi), gzip
 package collectapi
 
 import (
@@ -28,9 +29,12 @@ import (
 	"openmeteo-server/handlers"
 	"openmeteo-server/internal/config"
 	"openmeteo-server/internal/ramus"
+	"openmeteo-server/internal/readapi"
+	"openmeteo-server/internal/readstore"
 	"openmeteo-server/internal/svcclient"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/klauspost/compress/gzhttp"
 )
 
 // State is what GET /status reports; the functions are swappable for tests.
@@ -63,6 +67,7 @@ func New(db *pgxpool.Pool) http.Handler {
 	mux.HandleFunc("GET /field/{type}/{step}/{tx}/{ty}", handlers.FieldTileHandler(db))
 	mux.HandleFunc("GET /tides", handlers.TidesHandler(db))
 	mux.HandleFunc("GET /locations/{id}/tides", handlers.LocationTidesHandler(db))
+	mux.Handle("/read/", gzhttp.GzipHandler(readapi.New(readstore.New(db))))
 	return mux
 }
 

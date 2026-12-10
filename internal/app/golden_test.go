@@ -118,6 +118,7 @@ var goldenModes = map[string]func(t *testing.T, db *pgxpool.Pool){
 func TestGolden(t *testing.T) {
 	db := goldenDB(t)
 	cfg := config.Get()
+	cfg.Tiles.CacheDir = t.TempDir() // /eta routing caches depth tiles; keep them out of the repo
 	for mode, setup := range goldenModes {
 		t.Run(mode, func(t *testing.T) {
 			setup(t, db)

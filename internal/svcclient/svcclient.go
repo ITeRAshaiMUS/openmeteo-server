@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -40,6 +41,16 @@ type StatusError struct {
 }
 
 func (e *StatusError) Error() string { return e.Message }
+
+// UnavailableError is a service that could not be reached or did not answer in time.
+type UnavailableError struct {
+	Service string
+	Msg     string // e.g. "collector service: GET /read/assets timed out after 30s"
+	Err     error
+}
+
+func (e *UnavailableError) Error() string { return e.Msg }
+func (e *UnavailableError) Unwrap() error { return e.Err }
 
 // client is the shared plumbing of Collector and Alerts.
 type client struct {
@@ -110,10 +121,7 @@ func (c client) do(ctx context.Context, timeout time.Duration, method, path stri
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			return fmt.Errorf("%s service: %s %s timed out after %s", c.service, method, path, timeout)
-		}
-		return fmt.Errorf("%s service: %w", c.service, err)
+		return c.unavailable(method, path, timeout, err)
 	}
 	defer res.Body.Close()
 	data, err := io.ReadAll(res.Body)
@@ -127,6 +135,46 @@ func (c client) do(ctx context.Context, timeout time.Duration, method, path stri
 		return nil
 	}
 	if err := json.Unmarshal(data, out); err != nil {
+		return fmt.Errorf("%s service: decode %s: %w", c.service, path, err)
+	}
+	return nil
+}
+
+func (c client) unavailable(method, path string, timeout time.Duration, err error) error {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return &UnavailableError{c.service, fmt.Sprintf("%s service: %s %s timed out after %s", c.service, method, path, timeout), err}
+	}
+	return &UnavailableError{c.service, fmt.Sprintf("%s service: %v", c.service, err), err}
+}
+
+// get sends GET path?query, bounded by timeout, and decodes a 2xx answer into out as it streams
+// in (big answers such as tracks are never held twice in memory).
+func (c client) get(ctx context.Context, timeout time.Duration, path string, query url.Values, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	u := c.base + path
+	if len(query) > 0 {
+		u += "?" + query.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/json")
+	SetAuth(req, c.token)
+	res, err := c.http.Do(req)
+	if err != nil {
+		return c.unavailable(http.MethodGet, path, timeout, err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode < 200 || res.StatusCode > 299 {
+		data, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+		return statusError(c.service, res.StatusCode, data)
+	}
+	if err := json.NewDecoder(res.Body).Decode(out); err != nil {
+		if ctx.Err() != nil {
+			return c.unavailable(http.MethodGet, path, timeout, ctx.Err())
+		}
 		return fmt.Errorf("%s service: decode %s: %w", c.service, path, err)
 	}
 	return nil
