@@ -151,6 +151,32 @@ GOLDEN_DATABASE_URL=postgres://postgres:postgres@localhost:5432/open_meteo_golde
 
 Responses are pinned in `internal/app/testdata/golden/*.golden` (fixtures in `fixtures.sql`); `-update` rewrites them from the current code. `TestPutCountriesRequestsIngest` (handlers) also runs when `JOBS_TEST_DATABASE_URL` points at a disposable database.
 
+### RAMUS end-to-end
+
+Two checks against the **real RAMUS API**; both use quota, so neither runs in `go test ./...`. Each needs a disposable database whose name contains `test` or `e2e` (they refuse others).
+
+**Token.** Never commit it. In Claude Code type `! export RAMUS_API_TOKEN=...` (the `!` runs it in your shell, so it is not sent as a message), or put `RAMUS_API_TOKEN=...` in `.env` at the repo root (gitignored). Both checks read only that variable from `.env`; they never print it.
+
+Ingest test (in-process: migrate, auth, usage, one asset, two syncs, readstore reads):
+
+```sh
+RAMUS_E2E_DATABASE_URL=postgres://postgres:postgres@localhost:5432/open_meteo_e2e \
+  go test -tags ramus_e2e -run TestRamusE2E -v ./internal/ramus/
+```
+
+Optional: `RAMUS_E2E_ASSET_ID` (default: the first active asset), `RAMUS_E2E_BACKFILL_HOURS` (1). It truncates the `ramus_*` tables, skips when the remaining quota is below `RAMUS_QUOTA_RESERVE` + 30, and logs the requests both runs used. Fails with a hint if the asset has no data in the backfill window: pick another asset.
+
+Split test (three processes on :18091 / :18092 / :14000, random `INTERNAL_TOKEN`, 1 h backfill, CAP / ship alerts / weather schedulers off):
+
+```sh
+E2E_DATABASE_URL=postgres://postgres:postgres@localhost:5432/open_meteo_e2e \
+  RAMUS_ASSET_IDS=<id> scripts/e2e-split.sh
+```
+
+Needs `go`, `curl`, `jq`, `openssl`. Prints PASS/FAIL per check (health, collector 401 without token, `POST /ramus/sync`, run finished with status ok, `/ramus/assets` with a position, ingest webhook, `/geofences/status`, `/notifications/check`), exits 1 on any failure with the log tails; logs stay in the printed temp directory. Without `RAMUS_ASSET_IDS` every active asset is synced (more quota). The collector's own scheduler also runs 20 s after start, so the sync may answer 409 and the script waits for that run.
+
+**Quota.** Each RAMUS request counts against the daily quota: the ingest test uses roughly 10–20 requests for one asset (catalog pages, usage, report-log pages); the split test about the same per asset plus one scheduled run.
+
 ## Deploy
 
 No Dockerfile here; it lives in `../open-meteo-app`. To deploy the split, run the same image three times with `MODE=collector`, `MODE=alerts` and `MODE=backend`, one `DATABASE_URL`, and `COLLECTOR_URL` / `ALERTS_URL` pointing at the internal hostnames (e.g. `http://collector:8091`). Only the backend's `PORT` is published. Until then, `MODE=all` (the default) deploys exactly as today.
