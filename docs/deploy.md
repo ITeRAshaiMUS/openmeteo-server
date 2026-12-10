@@ -1,6 +1,6 @@
 # Deploy Mentari ke Railway (Phase 1: backend, collector, alerts)
 
-Satu image (`Dockerfile` di root repo) untuk ketiga service; `MODE` yang menentukan apa yang jalan. Konsep dan API: [docs/plan/phase1-runbook.md](../../docs/plan/phase1-runbook.md).
+Satu image (`Dockerfile` di root repo) untuk ketiga service; `MODE` yang menentukan apa yang jalan. Penjelasan codebase: [codebase.md](codebase.md).
 
 | Service                                 | MODE        | Config-as-code                  | Domain publik | Listen                                  |
 | --------------------------------------- | ----------- | ------------------------------- | ------------- | --------------------------------------- |

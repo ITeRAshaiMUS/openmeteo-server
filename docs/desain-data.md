@@ -55,7 +55,7 @@ Payloads are parsed by field name, never by column position. This avoids the shi
 
 ## Ingestion architecture
 
-![Collection runs as its own service; the backend and alerts only consume it](ingestion-architecture.svg)
+![Collection runs as its own service; the backend and alerts only consume it](arsitektur.svg)
 
 Everything inside the shaded box deploys together on the collection server and owns the database. Phase 1 keeps today's RAMUS API polling, and the AIS stream joins in phase 2; EMQX push, the voyage builder and the learned ETA arrive in later phases. The alert service and Mentari backend sit outside and only consume: the backend's single write is voyage plans, through the Read API.
 
@@ -174,7 +174,7 @@ Each phase ships on its own and leaves Mentari working; the ETA gets better from
 | 4. Learned ETA | Learned speed by route and sea state, then port waiting time with AIS congestion; predictions stored and scored against today's ETA and the AIS-reported ETA | Error after arrival lower than both |
 | 5. Real time and model | EMQX push instead of 10-min polling, own-ship AIS from gateways; trained model with p10/p90; same service moves to the V5 collection server | Live ETA updates every minute; V5 backend reads it |
 
-Phase 1 is in progress: see [phase1-runbook.md](phase1-runbook.md).
+Phase 1 is in progress.
 
 ## Interfaces, path to V5 and open questions
 

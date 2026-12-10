@@ -15,7 +15,7 @@
 #     --build-arg CLIENT_SRC=client-local -t mentari .
 #
 # Only the Go part: docker build --target go -t mentari-go .
-# See deploy/railway/README.md.
+# See docs/deploy.md.
 
 ARG GO_VERSION=1.27
 ARG NODE_VERSION=22

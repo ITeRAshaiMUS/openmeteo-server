@@ -99,6 +99,5 @@ Sesuaikan `DATABASE_URL` di `.env`. Tanpa `RAMUS_API_TOKEN`, server tetap jalan,
 
 ## Mau lebih detail?
 
-- [Rencana ke depan, versi simpel](../plan/README-simple.md) (bagian "Belum" di sana sebagian sudah usang)
-- [Detail teknis collector / alerts / backend](../plan/phase1-runbook.md)
-- [Cara deploy ke Railway](../../deploy/railway/README.md)
+- [Rencana ke depan, versi simpel](rencana.md) (bagian "Belum" di sana sebagian sudah usang)
+- [Cara deploy ke Railway](deploy.md)

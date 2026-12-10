@@ -1,6 +1,6 @@
 # Struktur file: tiap file buat apa?
 
-Versi detail dari [README.md](README.md). Baca README dulu kalau belum tahu gambaran besarnya.
+Versi detail dari [codebase.md](codebase.md). Baca itu dulu kalau belum tahu gambaran besarnya.
 
 Cara baca:
 
@@ -475,20 +475,17 @@ internal/
 
 ```
 deploy/railway/                 Deploy ke Railway, satu file setting per service.
-├── README.md                   Panduan deploy.
 ├── backend.toml                Setting Backend (punya alamat publik).
 ├── collector.toml              Setting Collector (jaringan internal saja).
 └── alerts.toml                 Setting Alerts (jaringan internal saja).
 
 docs/
-├── codebase/
-│   ├── README.md               Penjelasan singkat codebase.
-│   └── struktur-file.md        File ini.
-├── plan/
-│   ├── README-simple.md        Rencana ke depan, versi simpel.
-│   ├── mentari-data-collection-design.md   Rancangan lengkap pengumpulan data.
-│   ├── phase1-runbook.md       Detail teknis pemecahan collector / alerts / backend.
-│   └── ingestion-architecture.svg          Gambar arsitekturnya.
+├── codebase.md                 Penjelasan singkat codebase.
+├── struktur-file.md            File ini.
+├── rencana.md                  Rencana ke depan, versi simpel.
+├── desain-data.md              Rancangan lengkap pengumpulan data.
+├── arsitektur.svg              Gambar arsitekturnya.
+├── deploy.md                   Panduan deploy ke Railway.
 └── sql/
     └── roles.sql               Membuat user database terpisah per service. Dijalankan manual.
 

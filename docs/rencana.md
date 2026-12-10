@@ -1,6 +1,6 @@
 # Mentari — penjelasan simpel: sekarang di mana, ke depan ke mana
 
-_10 Des 2026 · ringkasan dari [mentari-data-collection-design.md](mentari-data-collection-design.md) dan [phase1-runbook.md](phase1-runbook.md)_
+_10 Des 2026 · ringkasan dari [desain-data.md](desain-data.md)_
 
 ## 1. Project ini apa (1 kalimat)
 
@@ -175,7 +175,7 @@ AIS (kapal lain) jalan di jalur sama tapi tabel sendiri (`ais_positions`, `ais_v
 | Alert              | di program yang sama   | service Alerts                   | service Alerts, dapat event voyage                                   |
 | ETA                | jarak ÷ kecepatan      | sama                             | belajar dari voyage lama + cuaca + antrean, ada p10/p90              |
 
-Gambar resmi arsitektur: [ingestion-architecture.svg](ingestion-architecture.svg).
+Gambar resmi arsitektur: [arsitektur.svg](arsitektur.svg).
 
 ## Pertanyaan terbuka yang perlu dijawab bos/tim
 

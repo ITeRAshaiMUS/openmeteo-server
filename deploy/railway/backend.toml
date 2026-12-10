@@ -1,6 +1,6 @@
 "$schema" = "https://railway.com/railway.schema.json"
 
-# Mentari backend (public API + web client). Service variables: see README.md (MODE=backend).
+# Mentari backend (public API + web client). Service variables: see docs/deploy.md (MODE=backend).
 [build]
 builder = "DOCKERFILE"
 dockerfilePath = "Dockerfile"
