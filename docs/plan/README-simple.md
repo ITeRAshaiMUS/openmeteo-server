@@ -3,35 +3,40 @@
 _10 Des 2026 · ringkasan dari [mentari-data-collection-design.md](mentari-data-collection-design.md) dan [phase1-runbook.md](phase1-runbook.md)_
 
 ## 1. Project ini apa (1 kalimat)
+
 Mentari = web peta kapal + cuaca. Kapal (dari RAMUS) kirim posisi/RPM/BBM, server ambil cuaca dari Open-Meteo,
 lalu web nampilin kapal di peta + hitung ETA (kapan kapal sampai).
 
 ## 2. Masalah sekarang
+
 Semua jalan di **1 program**: melayani web, narik data kapal, narik cuaca, ngecek alert — campur jadi satu.
 ETA juga masih bodoh: `jarak ÷ kecepatan`. Gak peduli angin, ombak, antri di pelabuhan.
 
 ## 3. Tujuan akhir
+
 ETA yang **belajar dari perjalanan lama**. Syaratnya: data perjalanan lama harus disimpan rapi dan lengkap.
 Jadi project dipecah jadi 3 bagian:
 
-| Bagian | Tugas | Analogi |
-|---|---|---|
-| **Collector** | Narik & simpan data (kapal, cuaca, pasang surut, pelabuhan) | Gudang |
-| **Alerts** | Peringatan cuaca, alarm kapal, notifikasi | Satpam |
-| **Backend** | Melayani web/user, cuma *baca* dari gudang | Kasir/etalase |
+| Bagian        | Tugas                                                       | Analogi       |
+| ------------- | ----------------------------------------------------------- | ------------- |
+| **Collector** | Narik & simpan data (kapal, cuaca, pasang surut, pelabuhan) | Gudang        |
+| **Alerts**    | Peringatan cuaca, alarm kapal, notifikasi                   | Satpam        |
+| **Backend**   | Melayani web/user, cuma _baca_ dari gudang                  | Kasir/etalase |
 
 ## 4. Peta jalan (5 fase)
 
-| Fase | Isi singkat | Status |
-|---|---|---|
-| 1. Pisah | Pecah 1 program jadi 3 (collector, alerts, backend) | **Hampir selesai** ← kamu di sini |
-| 2. Simpan rapi | Database TimescaleDB, data kapal disimpan selamanya + dibersihkan, mulai rekam AIS (kapal lain) | Belum |
-| 3. Voyage | Otomatis potong data jadi "perjalanan" pelabuhan A → B, tiap titik diberi label "berapa menit lagi sampai" | Belum |
-| 4. ETA belajar | Kecepatan rata-rata per rute + cuaca, tambah waktu antri pelabuhan | Belum |
-| 5. Real-time + model | Data kapal tiap menit (MQTT), model ML, pindah ke server V5 Singapura | Belum |
+| Fase                 | Isi singkat                                                                                                | Status                            |
+| -------------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| 1. Pisah             | Pecah 1 program jadi 3 (collector, alerts, backend)                                                        | **Hampir selesai** ← kamu di sini |
+| 2. Simpan rapi       | Database TimescaleDB, data kapal disimpan selamanya + dibersihkan, mulai rekam AIS (kapal lain)            | Belum                             |
+| 3. Voyage            | Otomatis potong data jadi "perjalanan" pelabuhan A → B, tiap titik diberi label "berapa menit lagi sampai" | Belum                             |
+| 4. ETA belajar       | Kecepatan rata-rata per rute + cuaca, tambah waktu antri pelabuhan                                         | Belum                             |
+| 5. Real-time + model | Data kapal tiap menit (MQTT), model ML, pindah ke server V5 Singapura                                      | Belum                             |
 
 ## 5. Posisi sekarang (Fase 1, branch `phase1-split`)
+
 Sudah jadi:
+
 - 1 program bisa jalan 4 mode: `MODE=all` (seperti dulu), `backend`, `collector`, `alerts`.
 - Backend tidak punya jadwal lagi; nyuruh collector/alerts lewat HTTP internal.
 - Backend baca data cuaca/kapal hanya lewat **Read API** collector (`/read/...`), dijaga test `TestBackendReadsOnlyThroughReadAPI`.
@@ -40,17 +45,11 @@ Sudah jadi:
 - Golden test 44 route: hasil sama persis antara mode lama dan mode pecah.
 
 Belum:
+
 - Deploy beneran 3 service (Dockerfile ada di repo `open-meteo-app`, belum di-setup 3 kali).
 - Role database per service (`docs/sql/roles.sql`) belum dipasang.
 - Alerts masih baca tabel collector langsung (harusnya lewat Read API).
 - Repo terpisah — belum.
-
-## 6. Langkah berikutnya (urut)
-1. Merge `phase1-split` ke `main` setelah review.
-2. Deploy 3 service (collector, alerts, backend) pakai image sama, beda `MODE`.
-3. Pasang role DB dari `roles.sql`.
-4. Pindahkan bacaan alerts ke Read API.
-5. Baru mulai Fase 2 (TimescaleDB + tabel `positions` + AIS).
 
 ## 7. Alur data: dulu, sekarang, nanti
 
@@ -72,6 +71,7 @@ Belum:
 ```
 
 Contoh 1 titik posisi kapal:
+
 1. Tiap 10 menit job RAMUS panggil API, ambil data per menit (15 menit terakhir diambil ulang buat data telat).
 2. Disimpan ke `ramus_readings`: 1 baris JSONB per kapal, per bagian (GPS, mesin, BBM), per menit.
 3. Tiap 30 menit job cuaca-di-kapal ambil grid `field_points`, dicampur di posisi kapal per jam → `asset_weather`.
@@ -103,6 +103,7 @@ Contoh 1 titik posisi kapal:
 ```
 
 Bedanya dengan dulu:
+
 - Sumber data sama, jadwal sama. Yang pindah cuma **siapa** yang menjalankan.
 - Backend tidak lagi nyentuh tabel data (cuaca/kapal). Mau data → tanya Collector lewat `/read/...`.
 - Backend mau "collect sekarang" → kirim POST ke Collector/Alerts, bukan jalankan sendiri.
@@ -147,6 +148,7 @@ Bedanya dengan dulu:
 ```
 
 Perjalanan 1 titik posisi kapal nanti:
+
 1. **Masuk.** Kapal kirim posisi per menit (awalnya tetap polling RAMUS, fase 5 push MQTT). Dibaca per nama field, bukan urutan kolom.
 2. **Arsip.** Pesan mentah disimpan ke file JSONL harian. Kalau logika berubah, semua bisa diputar ulang.
 3. **Cek kualitas.** Lat/lon 0, lompatan > 25 knot, jam device ngaco, GPS beku → diberi tanda di `qc_flags`, **tidak dihapus**. Data rusak total → dead-letter.
@@ -161,22 +163,22 @@ AIS (kapal lain) jalan di jalur sama tapi tabel sendiri (`ais_positions`, `ais_v
 
 ### 7d. Ringkas: apa berubah
 
-| Hal | Dulu | Sekarang (Fase 1) | Nanti |
-|---|---|---|---|
-| Program | 1 | 3 proses, 1 repo | 3 service, repo & server terpisah |
-| Database | 1, dipakai semua | 1, backend tidak baca tabel data | Schema `collection` sendiri (TimescaleDB), cuma Collector yang tulis |
-| Data kapal masuk | Polling RAMUS 10 mnt | sama | Push MQTT tiap menit + AIS |
-| Bentuk simpan | `ramus_readings` JSONB | sama | `positions` kolom rapi + `qc_flags` |
-| Umur data kapal | dulu 90 hari | selamanya (`RETENTION_DAYS=0`) | selamanya, dikompres |
-| Cuaca | grid + cuaca di kapal | sama | `weather_snapshots` per jam, jadi fitur ETA |
-| Backend ambil data | SQL langsung | Read API `/read/...` | Read API + role DB read-only |
-| Alert | di program yang sama | service Alerts | service Alerts, dapat event voyage |
-| ETA | jarak ÷ kecepatan | sama | belajar dari voyage lama + cuaca + antrean, ada p10/p90 |
+| Hal                | Dulu                   | Sekarang (Fase 1)                | Nanti                                                                |
+| ------------------ | ---------------------- | -------------------------------- | -------------------------------------------------------------------- |
+| Program            | 1                      | 3 proses, 1 repo                 | 3 service, repo & server terpisah                                    |
+| Database           | 1, dipakai semua       | 1, backend tidak baca tabel data | Schema `collection` sendiri (TimescaleDB), cuma Collector yang tulis |
+| Data kapal masuk   | Polling RAMUS 10 mnt   | sama                             | Push MQTT tiap menit + AIS                                           |
+| Bentuk simpan      | `ramus_readings` JSONB | sama                             | `positions` kolom rapi + `qc_flags`                                  |
+| Umur data kapal    | dulu 90 hari           | selamanya (`RETENTION_DAYS=0`)   | selamanya, dikompres                                                 |
+| Cuaca              | grid + cuaca di kapal  | sama                             | `weather_snapshots` per jam, jadi fitur ETA                          |
+| Backend ambil data | SQL langsung           | Read API `/read/...`             | Read API + role DB read-only                                         |
+| Alert              | di program yang sama   | service Alerts                   | service Alerts, dapat event voyage                                   |
+| ETA                | jarak ÷ kecepatan      | sama                             | belajar dari voyage lama + cuaca + antrean, ada p10/p90              |
 
 Gambar resmi arsitektur: [ingestion-architecture.svg](ingestion-architecture.svg).
 
 ## Pertanyaan terbuka yang perlu dijawab bos/tim
+
 - Full armada (~60 kapal) atau sebagian dulu?
 - Open-Meteo gratis = non-komersial; perlu langganan berbayar?
 - AIS gratis (aisstream.io) cukup di perairan Indonesia?
-
