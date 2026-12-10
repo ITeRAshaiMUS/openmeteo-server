@@ -65,6 +65,15 @@ REVOKE ALL ON ALL TABLES IN SCHEMA public FROM mentari_collection, mentari_alert
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO mentari_collection, mentari_alerts, mentari_backend;
 -- ("ALL TABLES" includes views, so ramus_assets_v is covered.)
 
+-- Except the backend on collection data: in MODE=backend it reads weather, RAMUS, asset weather,
+-- ports and grid data only through the collector's Read API (GET /read/..., internal/readapi).
+-- A query that slips back in fails with "permission denied" instead of coupling the backend to
+-- these tables again. (MODE=all still reads them directly: run it as the owner, not this role.)
+REVOKE SELECT ON weather_readings, collection_runs, field_points, tide_sea_points, tide_series,
+  ramus_assets, ramus_assets_v, ramus_renames, ramus_devices, ramus_readings, ramus_sync_state,
+  ramus_runs, asset_weather, ports, wpi_ports, port_imports
+FROM mentari_backend;
+
 ------------------------------------------------------------------------------------------------
 -- mentari_collection: full write on collection tables
 ------------------------------------------------------------------------------------------------
@@ -95,7 +104,8 @@ TO mentari_alerts;
 GRANT INSERT, UPDATE ON field_points TO mentari_alerts;
 
 ------------------------------------------------------------------------------------------------
--- mentari_backend: read-only on collection data, read/write on user-owned tables
+-- mentari_backend: no access to collection data (see the REVOKE above), read/write on user-owned
+-- tables
 ------------------------------------------------------------------------------------------------
 GRANT INSERT, UPDATE, DELETE ON
   locations, measurements, geofences, alert_rules,

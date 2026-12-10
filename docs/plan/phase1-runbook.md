@@ -79,6 +79,23 @@ No CORS; auth only through `INTERNAL_TOKEN` (see above). **Internal network only
 
 After each RAMUS ingest the collector posts `{ALERTS_URL}/events/ramus-ingested` (5 s timeout, best effort: failures are logged, never retried).
 
+### Read API (collector, `GET /read/...`)
+
+Typed reads of collection-owned data (`internal/readapi` over `internal/readstore`), gzip, same `INTERNAL_TOKEN`. The backend reads collection data only through these; `MODE=all` calls the same `readstore` code in-process. Times in the query are RFC 3339 and the caller sends every default (e.g. "now") explicitly; a missing row is 200 `null`; a bad parameter 400; a failed query 500 `{"error"}`.
+
+| Path | Serves (public route) |
+|---|---|
+| `/read/assets` | asset list (`ramus_assets_v`); the backend caches it 2 min for vessel names (`/ship-alerts*`, `/geofences/status`, `/notifications/rules`) |
+| `/read/weather/summary`, `/read/weather/at?at=` | `/locations`, `/map` (merged with `locations` in the backend) |
+| `/read/weather/readings`, `/daily`, `/nearest`, `/days`; `/read/collection-runs` | `/locations/{id}/readings`, `/daily`, `/current` fallback, `/history/days`, `/locations/{id}/runs` |
+| `/read/ramus/status`, `/positions?at=`, `/assets/{id}`, `/assets/{id}/readings`, `/assets/{id}/track` | `/ramus/status`, `/ramus/assets` (firing ship alerts merged in the backend), `/ramus/assets/{id}...` |
+| `/read/eta/fix?asset=`, `/read/eta/ports` | `/eta` (routing stays in the backend), `/eta/ports` |
+| `/read/ports`, `/read/ports/{id}` | `/ports`, `/ports/{id}` (zones from `geofences` merged in the backend) |
+| `/read/stats/field`, `/read/stats/tides` | `/field/stats`, `/tides/stats` |
+| `/read/datalog/{source}/rows`, `/read/datalog/assets/entities`, `/read/datalog/weather/last-times` | `/datalog/*` (CSV up to 200k rows) |
+
+Timeouts: 30 s; 10 min for tracks, readings and data log rows.
+
 ### Alerts (`ALERTS_PORT`, 8092)
 
 | Method and path | Response |
@@ -101,26 +118,38 @@ Implemented by `handlers.RemoteJobs` (`handlers/servicejobs.go`) on top of `inte
 - No schedulers, no `ramus.ApplyRenames`, no port import, no in-process zone hooks.
 - Job routes forward to the services: `/collect-all`, `/locations/{id}/collect`, the initial 7-day collect on `POST /locations`, `/field/collect`, `/ramus/sync` and the `/ramus/status` ingest state and RAMUS settings (`enabled`, `running`, `usage`, `intervalMinutes`, `resolution`, `timezone`, `retentionDays`) go to the collector; `/alerts/ingest`, the follow-up ingest on `PUT /alerts/countries`, the country list on `GET /alerts/countries`, `/notifications/check`, the zone check on `PATCH /geofences/{id}` and the ship-alert sync state on `GET /ship-alerts` go to alerts. The backend needs no `RAMUS_API_TOKEN`: the collector decides (its 400 is passed through).
 - `/field/*` tiles, `/tides`, `/locations/{id}/tides` and `POST /history` are reverse-proxied to the collector, since they fetch and write. The proxy drops the client's `Authorization` header and sends `INTERNAL_TOKEN`.
-- Reads and user-owned writes (locations, measurements, geofences, rules, notification read state, settings) stay on the database.
+- Collection data (weather readings, RAMUS telemetry, asset weather, ports, grid stats) is read through the collector's Read API (`handlers.RemoteReader`, set with `handlers.SetReader`). User-owned reads and writes (locations, measurements, geofences, rules, notifications, settings) and alert tables stay on the database.
 
-In `MODE=all` the same handlers call the jobs in-process (`handlers.LocalJobs`), as before.
+In `MODE=all` the same handlers call the jobs in-process (`handlers.LocalJobs`) and read the database directly (`readstore.Store`), as before.
 
 ### When a service is down or fails
 
 - A service answering non-2xx: the backend answers with the same status and `{"error": <upstream message>}` (e.g. 409 on `/ramus/sync` while a run is in progress).
 - A service unreachable or timing out: **502** `{"error": "collector service: ..."}` / `"alerts service: ..."` on the job routes, and 502 `{"error": "collector service unavailable: ..."}` on the proxied tile and tide routes.
 - Timeouts: 30 s for state reads and triggers (`/status`, `/ramus/sync`, `/cap/request-ingest`, `/cap/status`, `/ship-alerts/state`); 10 min for synchronous jobs (collect-all, location collect, field collect, CAP ingest, notifications check, fence check). Proxied routes have no extra timeout.
+- Read API unreachable: 502 `{"error": "collector service: ..."}` on the read routes, except `GET /locations` (locations listed, `reading_count`/`last_fetched_at` null) and the vessel names (last cached list, else asset ids / null names).
 - Degrades instead of failing: `GET /ramus/status` (error logged; `running: false`, `usage: null`, the backend's own RAMUS settings), `GET /ship-alerts` (`lastError` = the error), `GET /alerts/countries` (empty `countries`, `registerError` = the error), `PUT /alerts/countries` (countries saved, request-ingest failure logged), `PATCH /geofences/{id}` (fence check failure logged), `POST /locations` (201 with `collectError`).
 
 ## Database roles
 
 [`docs/sql/roles.sql`](../sql/roles.sql) creates `mentari_collection`, `mentari_alerts` and `mentari_backend` (manual, superuser). It is **not wired in**: every service still uses `DATABASE_URL`. To use the roles, give each service its own `DATABASE_URL`.
 
+`mentari_backend` has no SELECT on the collection tables (the backend reads them through the Read API); run `MODE=all` as the owner, not as this role.
+
 Migrate needs the table owner. Run it once with the owner role (any mode, `MIGRATE` unset), then start the services under their roles with `MIGRATE=false`.
 
 ## Tests
 
-`go test ./...` needs no database: the remote `Jobs`, the service clients and both internal APIs are tested with `httptest`. `TestPutCountriesRequestsIngest` (handlers) also runs when `JOBS_TEST_DATABASE_URL` points at a disposable database.
+`go test ./...` needs no database: the remote `Jobs`, the service clients, the Read API and both internal APIs are tested with `httptest`. `TestBackendReadsOnlyThroughReadAPI` (internal/app) fails when SQL in `handlers`, `internal/datalog` or `internal/geofence` names a collection table.
+
+Golden test of 44 read routes, local (`MODE=all`) and through a collector (`MODE=backend`), on a disposable database whose name contains "golden":
+
+```sh
+GOLDEN_DATABASE_URL=postgres://postgres:postgres@localhost:5432/open_meteo_golden \
+  go test -tags golden ./internal/app/ -run TestGolden
+```
+
+Responses are pinned in `internal/app/testdata/golden/*.golden` (fixtures in `fixtures.sql`); `-update` rewrites them from the current code. `TestPutCountriesRequestsIngest` (handlers) also runs when `JOBS_TEST_DATABASE_URL` points at a disposable database.
 
 ## Deploy
 
@@ -134,6 +163,9 @@ No Dockerfile here; it lives in `../open-meteo-app`. To deploy the split, run th
 - **`cap.RequestIngest`** works in any mode, but when `CAP_INTERVAL_MINUTES` is 0 the scheduler never sets its context, so on-demand runs use a background context that shutdown does not cancel.
 - **Internal auth is a shared token**, sent in clear over HTTP: fine on a private network; use TLS or mTLS if the services talk across hosts.
 - **roles.sql not applied by any script.** Run it by hand, then give each service its own `DATABASE_URL` and `MIGRATE=false` (keep one owner-role process or deploy step migrating).
+- **The alert service still reads collection tables directly** (`notify.go` city forecasts, `ramus/assetrules.go`, `fencewatch.go`, `shipalerts.go`, `zone` rules): move them to the Read API before the collector gets its own database.
+- **`DELETE /locations` relies on the FK cascade** to `weather_readings` and `collection_runs`, so it only works while the database is shared.
+- **New tables are readable by every role** (default privileges grant SELECT): add a collection table to the `REVOKE` in roles.sql by hand.
 - **Same repo and module.** Separate repo later.
 - **No Dockerfile in this repo**, so the three-service deploy is not scripted yet.
 
@@ -146,8 +178,8 @@ From the design: _Mentari backend has no schedulers left and reads only through 
 | Backend has no schedulers (`MODE=backend`) | Done |
 | Collection and alert jobs run as their own processes | Done (`cmd/collector`, `cmd/alerts`) |
 | Backend reaches jobs only through internal APIs | Done (remote `Jobs`, reverse proxy, including `POST /history`) |
-| Backend reads collection data only through a Read API | Not started: it still reads the shared tables directly |
-| Read-only DB role for the backend | Script written; usable with `MIGRATE=false` (applied by hand) |
+| Backend reads collection data only through a Read API | Done (`GET /read/...`; guarded by `TestBackendReadsOnlyThroughReadAPI`) |
+| Backend DB role without access to collection data | Script written (`REVOKE` on collection tables); usable with `MIGRATE=false` (applied by hand) |
 | Internal API auth | Done (`INTERNAL_TOKEN`) |
 | Separate repo and deploy | Not started |
 | `RAMUS_RETENTION_DAYS` = 0 | Done |
