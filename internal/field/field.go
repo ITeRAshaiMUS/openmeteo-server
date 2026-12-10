@@ -212,6 +212,12 @@ func TileCounts(step float64) (nTx, nTy float64) {
 	return geo.JSRound(360 / span), math.Ceil(180 / span)
 }
 
+// KnownSeries reports whether t is a series stored in field_points.
+func KnownSeries(t SeriesType) bool {
+	_, ok := sources[t]
+	return ok
+}
+
 func eligible(t SeriesType, lat float64) bool {
 	s := sources[t]
 	return lat >= s.minLat && lat <= s.maxLat

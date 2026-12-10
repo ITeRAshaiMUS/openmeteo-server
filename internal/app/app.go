@@ -12,11 +12,13 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"time"
 
 	"openmeteo-server/handlers"
 	"openmeteo-server/internal/alertapi"
+	"openmeteo-server/internal/alertsrc"
 	"openmeteo-server/internal/cap"
 	"openmeteo-server/internal/collectapi"
 	"openmeteo-server/internal/collector"
@@ -29,6 +31,7 @@ import (
 	"openmeteo-server/internal/sched"
 	"openmeteo-server/internal/svcclient"
 	"openmeteo-server/internal/tides"
+	"openmeteo-server/internal/zone"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/klauspost/compress/gzhttp"
@@ -125,9 +128,18 @@ func RunCollector(ctx context.Context) error {
 const FenceFallbackInterval = 10 * time.Minute
 
 // RunAlerts runs the alert jobs (CAP ingest, notifications, ship alerts, zone checks) and the
-// internal alert API on ALERTS_PORT.
+// internal alert API on ALERTS_PORT. Collection data (forecasts, telemetry, the map grid) is read
+// through the collector (COLLECTOR_URL); a collector that is down fails the job run, which logs it.
 func RunAlerts(ctx context.Context) error {
 	cfg := config.Get()
+	cc, err := alertCollector(cfg)
+	if err != nil {
+		return err
+	}
+	alertsrc.Set(cc)
+	zone.SetSeriesLoader(func(ctx context.Context, _ *pgxpool.Pool, t field.SeriesType, points []field.Point) ([]field.PointSeries, error) {
+		return cc.FieldSeries(ctx, t, points)
+	})
 	db, err := openDB(ctx)
 	if err != nil {
 		return err
@@ -140,8 +152,19 @@ func RunAlerts(ctx context.Context) error {
 	sched.Every(ctx, "[zones] fallback check", time.Minute, FenceFallbackInterval, func(ctx context.Context) {
 		checkFences(ctx, db)
 	})
-	log.Printf("Alerts API listening on http://localhost:%s", cfg.AlertsPort)
+	log.Printf("Alerts API listening on http://localhost:%s (collector %s)", cfg.AlertsPort, cfg.CollectorURL)
 	return listen(srv)
+}
+
+// alertCollector is the collector client of the alert service (COLLECTOR_URL, INTERNAL_TOKEN).
+func alertCollector(cfg *config.Config) (*svcclient.Collector, error) {
+	u, err := url.Parse(cfg.CollectorURL)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return nil, fmt.Errorf("COLLECTOR_URL must be absolute, e.g. http://localhost:8091 (got %q)", cfg.CollectorURL)
+	}
+	cc := svcclient.NewCollector(cfg.CollectorURL, nil)
+	cc.SetToken(cfg.InternalToken)
+	return cc, nil
 }
 
 // ---------- shared wiring ----------

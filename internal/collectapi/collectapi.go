@@ -11,6 +11,7 @@
 //	POST /collect-all                    collector.CollectAll results
 //	POST /locations/{id}/collect         {"rows": n}
 //	POST /field/collect                  field.CollectFields result
+//	POST /field/series                   field.LoadFieldSeries (body {type, points}) for the zone rules
 //	POST /history                        {"start","end","fetched","fromCache"} (body {date, before?, after?})
 //	POST /ramus/sync                     202 {"started": true} | 409 {"error"} | 400 {"error"}
 //	GET  /field/{type}/{step}/{tx}/{ty}  one field tile
@@ -22,12 +23,14 @@ package collectapi
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"log"
 	"net/http"
 	"time"
 
 	"openmeteo-server/handlers"
 	"openmeteo-server/internal/config"
+	"openmeteo-server/internal/field"
 	"openmeteo-server/internal/ramus"
 	"openmeteo-server/internal/readapi"
 	"openmeteo-server/internal/readstore"
@@ -62,6 +65,9 @@ func New(db *pgxpool.Pool) http.Handler {
 	mux.HandleFunc("POST /collect-all", handlers.CollectAllHandler(db))
 	mux.HandleFunc("POST /locations/{id}/collect", handlers.CollectLocationHandler(db))
 	mux.HandleFunc("POST /field/collect", handlers.FieldCollectHandler(db))
+	mux.HandleFunc("POST /field/series", FieldSeriesHandler(func(ctx context.Context, t field.SeriesType, pts []field.Point) ([]field.PointSeries, error) {
+		return field.LoadFieldSeries(ctx, db, t, pts)
+	}))
 	mux.HandleFunc("POST /history", handlers.HistoryCollectHandler(db))
 	mux.HandleFunc("POST /ramus/sync", handlers.RamusSyncHandler(db))
 	mux.HandleFunc("GET /field/{type}/{step}/{tx}/{ty}", handlers.FieldTileHandler(db))
@@ -91,6 +97,33 @@ func StatusHandler(s State) http.HandlerFunc {
 			"retentionDays":   cfg.RetentionDays,
 		})
 	}
+}
+
+// FieldSeriesHandler answers POST /field/series: body {"type": series, "points": [{lat, lon}]} →
+// the stored hourly series of those grid points (load fetches missing ones from Open-Meteo and
+// stores them in field_points). 400 on a bad body or an unknown type.
+func FieldSeriesHandler(load func(ctx context.Context, t field.SeriesType, points []field.Point) ([]field.PointSeries, error)) http.HandlerFunc {
+	return handlers.Handle(func(w http.ResponseWriter, r *http.Request) error {
+		var body struct {
+			Type   string        `json:"type"`
+			Points []field.Point `json:"points"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			return &handlers.HTTPError{Status: http.StatusBadRequest, Message: "Invalid JSON body: " + err.Error()}
+		}
+		if !field.KnownSeries(body.Type) {
+			return &handlers.HTTPError{Status: http.StatusBadRequest, Message: "unknown series type: " + body.Type}
+		}
+		series, err := load(r.Context(), body.Type, body.Points)
+		if err != nil {
+			return err
+		}
+		if series == nil {
+			series = []field.PointSeries{}
+		}
+		handlers.WriteJSON(w, http.StatusOK, series)
+		return nil
+	})
 }
 
 // WebhookTimeout bounds the "ramus ingested" webhook so an unreachable alert service never holds
