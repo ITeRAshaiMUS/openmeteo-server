@@ -21,7 +21,8 @@ import (
 	"openmeteo-server/internal/readstore"
 )
 
-// New returns the Read API handler; its routes start with /read/.
+// New returns the Read API handler; its routes start with /read/. When r also implements
+// readstore.AlertReader (readstore.Store does), the alert service's routes are served too.
 func New(r readstore.Reader) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /read/assets", handle(func(w http.ResponseWriter, req *http.Request) error {
@@ -37,6 +38,9 @@ func New(r readstore.Reader) http.Handler {
 	registerStats(mux, r)
 	registerDatalog(mux, r)
 	registerEta(mux, r)
+	if ar, ok := r.(readstore.AlertReader); ok {
+		registerAlerts(mux, ar)
+	}
 	return mux
 }
 

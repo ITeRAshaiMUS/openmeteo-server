@@ -3,6 +3,7 @@ package collectapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"openmeteo-server/internal/config"
+	"openmeteo-server/internal/field"
 )
 
 func TestStatusHandler(t *testing.T) {
@@ -46,6 +48,7 @@ func TestRoutes(t *testing.T) {
 		{"GET", "/collect-all", http.StatusMethodNotAllowed},
 		{"GET", "/locations/1/collect", http.StatusMethodNotAllowed},
 		{"GET", "/field/collect", http.StatusMethodNotAllowed},
+		{"GET", "/field/series", http.StatusMethodNotAllowed},
 		{"GET", "/ramus/sync", http.StatusMethodNotAllowed},
 		{"GET", "/history", http.StatusMethodNotAllowed},
 		{"POST", "/tides", http.StatusMethodNotAllowed},
@@ -126,4 +129,37 @@ func TestIngestWebhookBestEffort(t *testing.T) {
 	}
 	// Nothing listening: returns (and logs) without panicking.
 	IngestWebhook("http://127.0.0.1:1", "", nil)(context.Background(), nil)
+}
+
+func TestFieldSeriesHandler(t *testing.T) {
+	var gotType field.SeriesType
+	var gotPoints []field.Point
+	h := FieldSeriesHandler(func(_ context.Context, ty field.SeriesType, pts []field.Point) ([]field.PointSeries, error) {
+		gotType, gotPoints = ty, pts
+		if ty == field.Wind {
+			return nil, errors.New("open-meteo down")
+		}
+		v := 1.25
+		return []field.PointSeries{{Lat: -6, Lon: 106.5, Start: 3600, Values: []*float64{&v, nil}, Dirs: []*float64{nil, nil}}}, nil
+	})
+	post := func(body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		h(rec, httptest.NewRequest("POST", "/field/series", strings.NewReader(body)))
+		return rec
+	}
+	rec := post(`{"type":"waves","points":[{"lat":-6,"lon":106.5},{"lat":-6.5,"lon":107}]}`)
+	if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `[{"Lat":-6,"Lon":106.5,"Start":3600,"Values":[1.25,null],"Dirs":[null,null]}]` {
+		t.Fatalf("got %d %s", rec.Code, rec.Body)
+	}
+	if gotType != field.Waves || len(gotPoints) != 2 || gotPoints[1] != (field.Point{Lat: -6.5, Lon: 107}) {
+		t.Fatalf("load(%q, %v)", gotType, gotPoints)
+	}
+	for _, body := range []string{`{"type":"nope","points":[]}`, `not json`} {
+		if rec := post(body); rec.Code != 400 {
+			t.Errorf("%s: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+	if rec := post(`{"type":"wind","points":[]}`); rec.Code != 500 || !strings.Contains(rec.Body.String(), "open-meteo down") {
+		t.Fatalf("load error: %d %s", rec.Code, rec.Body)
+	}
 }

@@ -60,19 +60,20 @@ REVOKE ALL ON ALL TABLES IN SCHEMA public FROM mentari_collection, mentari_alert
 ------------------------------------------------------------------------------------------------
 -- Reads: every service may read every table and the view.
 -- (Collector reads locations and geofences; alerts read locations, geofences, alert_rules,
--- app_settings, weather_readings, field_points, ramus_*, asset_weather; backend shows everything.)
+-- app_settings and their own tables; backend shows everything.)
 ------------------------------------------------------------------------------------------------
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO mentari_collection, mentari_alerts, mentari_backend;
 -- ("ALL TABLES" includes views, so ramus_assets_v is covered.)
 
--- Except the backend on collection data: in MODE=backend it reads weather, RAMUS, asset weather,
--- ports and grid data only through the collector's Read API (GET /read/..., internal/readapi).
--- A query that slips back in fails with "permission denied" instead of coupling the backend to
--- these tables again. (MODE=all still reads them directly: run it as the owner, not this role.)
+-- Except the backend and the alert service on collection data: in MODE=backend and MODE=alerts
+-- they read weather, RAMUS, asset weather, ports and grid data only through the collector's Read
+-- API (GET /read/..., internal/readapi; zone rules use POST /field/series). A query that slips back
+-- in fails with "permission denied" instead of coupling them to these tables again. (MODE=all
+-- still reads them directly: run it as the owner, not these roles.)
 REVOKE SELECT ON weather_readings, collection_runs, field_points, tide_sea_points, tide_series,
   ramus_assets, ramus_assets_v, ramus_renames, ramus_devices, ramus_readings, ramus_sync_state,
   ramus_runs, asset_weather, ports, wpi_ports, port_imports
-FROM mentari_backend;
+FROM mentari_backend, mentari_alerts;
 
 ------------------------------------------------------------------------------------------------
 -- mentari_collection: full write on collection tables
@@ -97,11 +98,6 @@ GRANT INSERT, UPDATE, DELETE ON
   ship_alerts, asset_fence_state,
   notify_seen, notifications
 TO mentari_alerts;
-
--- Zone rules (zone.RuleHit -> field.LoadFieldSeries) fetch missing grid points from Open-Meteo and
--- store them in field_points (and touch used_at). Known Phase 1 leftover: remove once zone rules
--- read through the collector.
-GRANT INSERT, UPDATE ON field_points TO mentari_alerts;
 
 ------------------------------------------------------------------------------------------------
 -- mentari_backend: no access to collection data (see the REVOKE above), read/write on user-owned

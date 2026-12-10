@@ -15,10 +15,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"openmeteo-server/internal/alertsrc"
 	"openmeteo-server/internal/geo"
 	"openmeteo-server/internal/geofence"
 	"openmeteo-server/internal/notify/store"
 	"openmeteo-server/internal/ramus"
+	"openmeteo-server/internal/readstore"
 	"openmeteo-server/internal/zone"
 )
 
@@ -323,78 +325,91 @@ func checkRules(ctx context.Context, db *pgxpool.Pool) (int, error) {
 	return made, nil
 }
 
-// citySQL builds the query of a city rule; the column comes from the METRICS whitelist.
-func citySQL(metric, op string) string {
-	isStorm := metric == "thunderstorm"
-	column := metric
-	if isStorm {
-		column = "weather_code"
+// cityPeakQuery is the WeatherPeaks query of a city rule checked at now: the forecast from the
+// start of the current hour to now + hours ahead (what date_trunc('hour', now()) and
+// now() + make_interval(hours => hours_ahead) gave in SQL).
+func cityPeakQuery(r Rule, ids []int, now time.Time) readstore.PeakQuery {
+	op := "<="
+	if r.Op == ">=" {
+		op = ">="
 	}
-	sign := "<="
-	if op == ">=" {
-		sign = ">="
+	return readstore.PeakQuery{
+		LocationIDs: ids,
+		Metric:      r.Metric,
+		Op:          op,
+		Threshold:   r.Threshold,
+		From:        now.Truncate(time.Hour),
+		To:          now.Add(time.Duration(r.HoursAhead) * time.Hour),
 	}
-	cond := "w." + column + " " + sign + " $3"
-	peak := "MIN(w." + column + ")"
-	switch {
-	case isStorm:
-		cond = "w.weather_code >= 95"
-		peak = "MAX(w.weather_code)"
-	case op == ">=":
-		peak = "MAX(w." + column + ")"
+}
+
+// cityRuleBody is the notification body of a city rule hit (p.First set).
+func cityRuleBody(r Rule, p readstore.WeatherPeak, zoneLoc *time.Location) string {
+	when := func(d time.Time) string { return WeekdayTime(d, zoneLoc) }
+	if r.Metric == "thunderstorm" {
+		return "Thunderstorm forecast from " + when(*p.First)
 	}
-	order := "DESC"
-	if op == "<=" {
-		order = "ASC"
+	word := "lowest"
+	if r.Op == ">=" {
+		word = "peak"
 	}
-	return `SELECT l.id, l.name, l.timezone AS tz, l.latitude, l.longitude, hit.first, hit.peak::float8, hit.peak_time
-       FROM locations l
-       LEFT JOIN LATERAL (
-         SELECT MIN(w.time) AS first,
-                ` + peak + ` AS peak,
-                (ARRAY_AGG(w.time ORDER BY w.` + column + ` ` + order + `))[1] AS peak_time
-         FROM weather_readings w
-         WHERE w.location_id = l.id AND w.time >= date_trunc('hour', now()) AND w.time < now() + make_interval(hours => $2)
-           AND ` + cond + `
-       ) hit ON true
-       WHERE ($1::int IS NULL OR l.id = $1)`
+	peak := "?"
+	if p.Peak != nil {
+		peak = jsNum(round1(*p.Peak))
+	}
+	body := r.describe() + " from " + when(*p.First) + " · " + word + " " + peak
+	if unit := Metrics[r.Metric].Unit; unit != "" {
+		body += " " + unit
+	}
+	if p.PeakTime != nil {
+		body += " at " + when(*p.PeakTime)
+	}
+	return body
+}
+
+// cityLoc is a tracked city (locations is a user table, read here; its forecast comes from the
+// AlertReader).
+type cityLoc struct {
+	id       int
+	name     string
+	tz       *string
+	lat, lon float64
 }
 
 func checkCityRule(ctx context.Context, db *pgxpool.Pool, r Rule) (int, error) {
-	isStorm := r.Metric == "thunderstorm"
-	m, ok := Metrics[r.Metric]
-	if !isStorm && !ok {
+	if _, ok := Metrics[r.Metric]; !ok {
 		return 0, nil
 	}
-	args := []any{r.LocationID, r.HoursAhead}
-	if !isStorm {
-		args = append(args, r.Threshold)
-	}
-	type hitRow struct {
-		id       int
-		name     string
-		tz       *string
-		lat, lon float64
-		first    *time.Time
-		peak     *float64
-		peakTime *time.Time
-	}
-	rows, err := db.Query(ctx, citySQL(r.Metric, r.Op), args...)
+	rows, err := db.Query(ctx, `SELECT id, name, timezone, latitude, longitude FROM locations
+		WHERE ($1::int IS NULL OR id = $1) ORDER BY id`, r.LocationID)
 	if err != nil {
 		return 0, err
 	}
-	hits, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (hitRow, error) {
-		var h hitRow
-		err := row.Scan(&h.id, &h.name, &h.tz, &h.lat, &h.lon, &h.first, &h.peak, &h.peakTime)
-		return h, err
+	locs, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (cityLoc, error) {
+		var l cityLoc
+		err := row.Scan(&l.id, &l.name, &l.tz, &l.lat, &l.lon)
+		return l, err
 	})
+	if err != nil || len(locs) == 0 {
+		return 0, err
+	}
+	ids := make([]int, len(locs))
+	for i, l := range locs {
+		ids[i] = l.id
+	}
+	peaks, err := alertsrc.For(db).WeatherPeaks(ctx, cityPeakQuery(r, ids, time.Now()))
 	if err != nil {
 		return 0, err
+	}
+	peakOf := make(map[int]readstore.WeatherPeak, len(peaks))
+	for _, p := range peaks {
+		peakOf[p.LocationID] = p
 	}
 	made := 0
-	for _, l := range hits {
+	for _, l := range locs {
+		p := peakOf[l.id]
 		key := r.keyPrefix() + "loc:" + jsNum(float64(l.id))
-		if l.first == nil {
+		if p.First == nil {
 			if err := store.Rearm(ctx, db, key); err != nil {
 				return made, err
 			}
@@ -415,27 +430,7 @@ func checkCityRule(ctx context.Context, db *pgxpool.Pool, r Rule) (int, error) {
 		if err != nil {
 			return made, err
 		}
-		when := func(d time.Time) string { return WeekdayTime(d, zoneLoc) }
-		var body string
-		if isStorm {
-			body = "Thunderstorm forecast from " + when(*l.first)
-		} else {
-			word := "lowest"
-			if r.Op == ">=" {
-				word = "peak"
-			}
-			peak := "?"
-			if l.peak != nil {
-				peak = jsNum(round1(*l.peak))
-			}
-			body = r.describe() + " from " + when(*l.first) + " · " + word + " " + peak
-			if m.Unit != "" {
-				body += " " + m.Unit
-			}
-			if l.peakTime != nil {
-				body += " at " + when(*l.peakTime)
-			}
-		}
+		body := cityRuleBody(r, p, zoneLoc)
 		lat, lon, id := l.lat, l.lon, l.id
 		if err := store.InsertNotification(ctx, db, store.NewNotification{
 			Kind:       "rule",
@@ -454,7 +449,9 @@ func checkCityRule(ctx context.Context, db *pgxpool.Pool, r Rule) (int, error) {
 }
 
 // assetValues is replaced in tests.
-var assetValues = ramus.AssetValues
+var assetValues = func(ctx context.Context, db *pgxpool.Pool, metric string, assetID *string) ([]ramus.AssetValue, error) {
+	return alertsrc.For(db).AssetMetricValues(ctx, metric, assetID)
+}
 
 // checkAssetRule: a ship rule, each asset's latest value (telemetry or weather at its position)
 // against the limit.

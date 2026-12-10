@@ -19,6 +19,7 @@ import (
 	"openmeteo-server/internal/config"
 	"openmeteo-server/internal/notify"
 	"openmeteo-server/internal/ramus"
+	"openmeteo-server/internal/readstore"
 )
 
 func TestNotificationsIntegration(t *testing.T) {
@@ -217,7 +218,7 @@ func TestNotificationsIntegration(t *testing.T) {
 		('7', 'gps', $2, '{"latitude": 1.6, "longitude": 104.2, "speed": 3}'),
 		('8', 'gps', $1, '{"latitude": 2, "longitude": 105}')`, now.Add(-2*time.Hour), now.Add(-30*time.Minute))
 	exec(`INSERT INTO asset_weather (asset_id, time, latitude, longitude, wave_height) VALUES ('7', $1, 1, 1, 1.3), ('8', $1, 1, 1, 0.7)`, hour)
-	vals, err := ramus.AssetValues(ctx, db, "asset_offline", nil)
+	vals, err := readstore.New(db).AssetMetricValues(ctx, "asset_offline", nil)
 	if err != nil || len(vals) != 2 {
 		t.Fatalf("offline values %v %v", vals, err)
 	}
@@ -226,7 +227,7 @@ func TestNotificationsIntegration(t *testing.T) {
 			t.Fatalf("offline %+v", v)
 		}
 	}
-	waves, err := ramus.AssetValues(ctx, db, "asset_wave", nil)
+	waves, err := readstore.New(db).AssetMetricValues(ctx, "asset_wave", nil)
 	if err != nil || len(waves) != 2 {
 		t.Fatalf("waves %v %v", waves, err)
 	}

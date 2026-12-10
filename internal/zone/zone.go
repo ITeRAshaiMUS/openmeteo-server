@@ -110,11 +110,20 @@ type Hit struct {
 	PeakAt   geo.LatLon
 }
 
+// SeriesLoader loads the hourly series of grid points (field.LoadFieldSeries, which may fetch and
+// store missing points).
+type SeriesLoader = func(ctx context.Context, db *pgxpool.Pool, t field.SeriesType, points []field.Point) ([]field.PointSeries, error)
+
 // loadSeries and now are replaced in tests.
 var (
-	loadSeries = field.LoadFieldSeries
-	now        = time.Now
+	loadSeries SeriesLoader = field.LoadFieldSeries
+	now                     = time.Now
 )
+
+// SetSeriesLoader replaces how RuleHit loads grid series. The alert service (MODE=alerts) sets the
+// collector's POST /field/series, so it never fetches Open-Meteo or writes field_points itself.
+// Call it at startup, before any check runs.
+func SetSeriesLoader(l SeriesLoader) { loadSeries = l }
 
 // RuleHit is zoneRuleHit: check a zone against "metric op threshold" over the next `hours`. Any
 // sampled point counts. Returns (nil, false) when not met or the metric is unknown, and noData=true
