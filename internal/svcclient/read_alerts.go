@@ -93,6 +93,19 @@ func (c *Collector) GPSFixes(ctx context.Context, assetID string, since *time.Ti
 	return out, nil
 }
 
+// VoyageEvents is GET /read/voyages/events?since=.
+func (c *Collector) VoyageEvents(ctx context.Context, since time.Time) ([]readstore.VoyageEvent, error) {
+	v := url.Values{"since": {since.UTC().Format(time.RFC3339Nano)}}
+	var out []readstore.VoyageEvent
+	if err := c.c.get(ctx, c.c.short, "/read/voyages/events", v, &out); err != nil {
+		return nil, err
+	}
+	if out == nil {
+		out = []readstore.VoyageEvent{}
+	}
+	return out, nil
+}
+
 // FieldSeries runs POST /field/series: field.LoadFieldSeries in the collector (it may fetch
 // missing grid points from Open-Meteo and store them, so it gets the long timeout).
 func (c *Collector) FieldSeries(ctx context.Context, t field.SeriesType, points []field.Point) ([]field.PointSeries, error) {

@@ -20,6 +20,7 @@ type fakes struct {
 	requested atomic.Int32
 	release   chan struct{}
 	fenceErr  error
+	voyages   func()
 }
 
 func newAPI(f *fakes) http.Handler {
@@ -31,6 +32,10 @@ func newAPI(f *fakes) http.Handler {
 				<-f.release
 			}
 			return 3, f.fenceErr
+		},
+		CheckVoyages: func(context.Context) (int, error) {
+			f.voyages()
+			return 0, nil
 		},
 		RequestIngest: func() { f.requested.Add(1) },
 		ShipAlerts:    func() (*string, *string) { return ptr("2026-01-01T00:00:00.000Z"), nil },
@@ -68,6 +73,7 @@ func TestRoutes(t *testing.T) {
 		{"GET", "/fences/check", 405, ""},
 		{"GET", "/cap/ingest", 405, ""},
 		{"GET", "/events/ramus-ingested", 405, ""},
+		{"GET", "/events/voyage", 405, ""},
 		{"POST", "/ship-alerts/state", 405, ""},
 		{"GET", "/alerts", 404, ""},
 	} {
@@ -121,4 +127,44 @@ func TestRamusIngestedNoOverlap(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// Nudges while a voyage check runs make it run once more, however many there are; a panic does not
+// end it.
+func TestVoyageEventRerun(t *testing.T) {
+	started, release := make(chan struct{}, 10), make(chan struct{})
+	h := newAPI(&fakes{voyages: func() {
+		started <- struct{}{}
+		<-release
+		panic("boom")
+	}})
+	nudge := func(want string) {
+		t.Helper()
+		if rec := do(h, "POST", "/events/voyage"); rec.Code != 202 || strings.TrimSpace(rec.Body.String()) != want {
+			t.Fatalf("got %d %s, want %s", rec.Code, rec.Body, want)
+		}
+	}
+	wait := func(what string) {
+		t.Helper()
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+			t.Fatal(what)
+		}
+	}
+	nudge(`{"started":true}`)
+	wait("never started")
+	nudge(`{"started":false}`)
+	nudge(`{"started":false}`)
+	release <- struct{}{}
+	wait("not run again after the nudges")
+	release <- struct{}{}
+	select {
+	case <-started:
+		t.Fatal("run a third time")
+	case <-time.After(50 * time.Millisecond):
+	}
+	nudge(`{"started":true}`) // idle again
+	wait("not restarted")
+	close(release)
 }

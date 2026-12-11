@@ -27,9 +27,9 @@ Jadi project dipecah jadi 3 bagian:
 
 | Fase                 | Isi singkat                                                                                                | Status                            |
 | -------------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| 1. Pisah             | Pecah 1 program jadi 3 (collector, alerts, backend)                                                        | **Hampir selesai** ← kamu di sini |
-| 2. Simpan rapi       | Database TimescaleDB, data kapal disimpan selamanya + dibersihkan, mulai rekam AIS (kapal lain)            | Belum                             |
-| 3. Voyage            | Otomatis potong data jadi "perjalanan" pelabuhan A → B, tiap titik diberi label "berapa menit lagi sampai" | Belum                             |
+| 1. Pisah             | Pecah 1 program jadi 3 (collector, alerts, backend)                                                        | Kode selesai, deploy belum |
+| 2. Simpan rapi       | Database TimescaleDB, data kapal disimpan selamanya + dibersihkan, mulai rekam AIS (kapal lain)            | Kode selesai, deploy belum |
+| 3. Voyage            | Otomatis potong data jadi "perjalanan" pelabuhan A → B, tiap titik diberi label "berapa menit lagi sampai" | **Kode selesai** ← kamu di sini |
 | 4. ETA belajar       | Kecepatan rata-rata per rute + cuaca, tambah waktu antri pelabuhan                                         | Belum                             |
 | 5. Real-time + model | Data kapal tiap menit (MQTT), model ML, pindah ke server V5 Singapura                                      | Belum                             |
 
@@ -39,17 +39,51 @@ Sudah jadi:
 
 - 1 program bisa jalan 4 mode: `MODE=all` (seperti dulu), `backend`, `collector`, `alerts`.
 - Backend tidak punya jadwal lagi; nyuruh collector/alerts lewat HTTP internal.
-- Backend baca data cuaca/kapal hanya lewat **Read API** collector (`/read/...`), dijaga test `TestBackendReadsOnlyThroughReadAPI`.
+- Backend dan Alerts baca data cuaca/kapal hanya lewat **Read API** collector (`/read/...`), dijaga test `TestBackendReadsOnlyThroughReadAPI`.
 - Token internal (`INTERNAL_TOKEN`) antar service.
 - Data RAMUS tidak dihapus lagi (`RAMUS_RETENTION_DAYS=0`).
 - Golden test 44 route: hasil sama persis antara mode lama dan mode pecah.
 
 Belum:
 
-- Deploy beneran 3 service (Dockerfile ada di repo `open-meteo-app`, belum di-setup 3 kali).
+- Deploy beneran 3 service di Railway ([deploy.md](deploy.md)).
 - Role database per service (`docs/sql/roles.sql`) belum dipasang.
-- Alerts masih baca tabel collector langsung (harusnya lewat Read API).
-- Repo terpisah — belum.
+- Repo terpisah.
+
+## 6. Fase 2 (branch `phase2`)
+
+Sudah jadi di kode:
+
+- Data telat: tiap malam hari kemarin dan 7 hari lalu diambil ulang (`RAMUS_RECONCILE_DAYS`).
+- `collection.positions`: posisi rapi per menit + tanda kualitas (`qc_flags`).
+- `cmd/positions-backfill`: isi dari data lama.
+- `collection.weather_snapshots`: riwayat angin, ombak, muka laut.
+- Perekam AIS, **default mati**: aisstream.io tutup 31 Des 2026, provider pengganti belum dipilih.
+
+Belum:
+
+- Jalankan `positions-backfill` di produksi, lalu cek dengan `docs/sql/cek-fase2.sql`.
+- Pindah database ke TimescaleDB ([timescale.md](timescale.md)).
+- Pilih provider AIS.
+- Kumpulkan 90+ hari data bersih per kapal.
+
+## 6b. Fase 3 (kode di branch `phase2`)
+
+Sudah jadi di kode:
+
+- Voyage builder (`internal/voyage`): tiap 5 menit, dan jam 06.00 mengulang 9 hari terakhir.
+- Tabel `collection.port_calls`, `voyages`, `voyage_points`, `routes`, `extra_ports`, `voyage_events`.
+- API `GET /voyages`, `/voyages/{id}`, `/voyages/{id}/points`, `/voyages/stops`.
+- Jetty yang tidak ada di data pelabuhan: dicatat "unknown", dikonfirmasi lewat `POST /voyages/stops/{id}/confirm`.
+- Notifikasi kapal berangkat dan tiba.
+- `cmd/voyage-backfill`: isi dari data lama.
+
+Belum:
+
+- Jalankan `positions-backfill` lalu `voyage-backfill` di produksi, cek dengan `docs/sql/cek-fase3.sql`.
+- Konfirmasi jetty yang sering disinggahi (Morowali, Batulicin, dll).
+- Cocokkan beberapa voyage dengan perjalanan nyata.
+- Voyage dari AIS (menunggu provider), dan arus laut (belum dikumpulkan).
 
 ## 7. Alur data: dulu, sekarang, nanti
 
@@ -181,4 +215,4 @@ Gambar resmi arsitektur: [arsitektur.svg](arsitektur.svg).
 
 - Full armada (~60 kapal) atau sebagian dulu?
 - Open-Meteo gratis = non-komersial; perlu langganan berbayar?
-- AIS gratis (aisstream.io) cukup di perairan Indonesia?
+- Provider AIS pengganti aisstream.io (tutup 31 Des 2026): siapa, dan cukup di perairan Indonesia?

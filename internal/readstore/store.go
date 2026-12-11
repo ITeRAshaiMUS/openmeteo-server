@@ -30,6 +30,7 @@ type Reader interface {
 	StatsReader
 	DatalogReader
 	EtaReader
+	VoyageReader
 }
 
 // Store is the database-backed Reader.

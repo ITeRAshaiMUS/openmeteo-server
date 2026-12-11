@@ -6,6 +6,8 @@
 //
 //	GET  /health                  {"ok": true} (DB reachable)
 //	POST /events/ramus-ingested   202 {"started": bool} — zone check in the background (false: one is running)
+//	POST /events/voyage           202 {"started": bool} — voyage notifications in the background (false: one is
+//	                              running; it runs once more afterwards)
 //	POST /fences/check            {"crossings": n} — zone check, synchronous
 //	POST /cap/ingest              cap.RunNow result {"results": [...], "registerError": string|null}
 //	POST /cap/request-ingest      202 {"requested": true} — cap.RequestIngest (due feeds, background)
@@ -18,10 +20,12 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"sync"
 	"sync/atomic"
 
 	"openmeteo-server/handlers"
 	"openmeteo-server/internal/cap"
+	"openmeteo-server/internal/notify"
 	"openmeteo-server/internal/ramus"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -31,12 +35,13 @@ import (
 type Deps struct {
 	Ping          func(ctx context.Context) error
 	CheckFences   func(ctx context.Context) (int, error)
+	CheckVoyages  func(ctx context.Context) (int, error)
 	RequestIngest func()
 	ShipAlerts    func() (lastSync, lastError *string)
 	CapCountries  func(ctx context.Context) (countries []cap.Country, registerError *string)
 	CapIngest     http.HandlerFunc // POST /cap/ingest
 	NotifyCheck   http.HandlerFunc // POST /notifications/check
-	BaseCtx       context.Context  // context for background zone checks (service lifetime)
+	BaseCtx       context.Context  // context for background checks (service lifetime)
 }
 
 // Default returns the real jobs for db; ctx is the service's lifetime context.
@@ -47,6 +52,7 @@ func Default(ctx context.Context, db *pgxpool.Pool) Deps {
 			return err
 		},
 		CheckFences:   func(ctx context.Context) (int, error) { return ramus.CheckAssetFences(ctx, db) },
+		CheckVoyages:  func(ctx context.Context) (int, error) { return notify.CheckVoyages(ctx, db) },
 		RequestIngest: func() { cap.RequestIngest(db) },
 		ShipAlerts:    ramus.ShipAlertsState,
 		CapCountries:  cap.AvailableCountries,
@@ -93,6 +99,19 @@ func New(d Deps) http.Handler {
 		}()
 		handlers.WriteJSON(w, http.StatusAccepted, map[string]bool{"started": true})
 	})
+	checkVoyages := rerunner(func() {
+		n, err := d.CheckVoyages(d.BaseCtx)
+		if err != nil {
+			log.Printf("[voyage] notifications failed: %v", err)
+			return
+		}
+		if n > 0 {
+			log.Printf("[voyage] %d new notification(s)", n)
+		}
+	})
+	mux.HandleFunc("POST /events/voyage", func(w http.ResponseWriter, r *http.Request) {
+		handlers.WriteJSON(w, http.StatusAccepted, map[string]bool{"started": checkVoyages()})
+	})
 	mux.HandleFunc("POST /fences/check", handlers.Handle(func(w http.ResponseWriter, r *http.Request) error {
 		n, err := d.CheckFences(context.WithoutCancel(r.Context()))
 		if err != nil {
@@ -119,4 +138,43 @@ func New(d Deps) http.Handler {
 		handlers.WriteJSON(w, http.StatusOK, map[string]any{"countries": countries, "registerError": registerError})
 	})
 	return mux
+}
+
+// rerunner returns a function that starts job in the background, one at a time. Called while job is
+// running it returns false and job runs once more afterwards, so nothing that came in too late for
+// the current run waits for the fallback poll.
+func rerunner(job func()) func() (started bool) {
+	var mu sync.Mutex
+	var running, again bool
+	safe := func() {
+		defer func() {
+			if p := recover(); p != nil {
+				log.Printf("[alerts] background check failed: %v", p)
+			}
+		}()
+		job()
+	}
+	return func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if running {
+			again = true
+			return false
+		}
+		running = true
+		go func() {
+			for {
+				safe()
+				mu.Lock()
+				if !again {
+					running = false
+					mu.Unlock()
+					return
+				}
+				again = false
+				mu.Unlock()
+			}
+		}()
+		return true
+	}
 }

@@ -49,6 +49,8 @@ func TestRoutes(t *testing.T) {
 		{"GET", "/locations/1/collect", http.StatusMethodNotAllowed},
 		{"GET", "/field/collect", http.StatusMethodNotAllowed},
 		{"GET", "/field/series", http.StatusMethodNotAllowed},
+		{"GET", "/voyages/stops/1/confirm", http.StatusMethodNotAllowed},
+		{"GET", "/voyages", http.StatusNotFound},
 		{"GET", "/ramus/sync", http.StatusMethodNotAllowed},
 		{"GET", "/history", http.StatusMethodNotAllowed},
 		{"POST", "/tides", http.StatusMethodNotAllowed},
@@ -90,6 +92,24 @@ func TestIngestWebhook(t *testing.T) {
 	select {
 	case s := <-got:
 		if s != "POST /events/ramus-ingested application/json {}" {
+			t.Fatalf("webhook request: %q", s)
+		}
+	default:
+		t.Fatal("webhook not called")
+	}
+}
+
+func TestVoyageWebhook(t *testing.T) {
+	got := make(chan string, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got <- r.Method + " " + r.URL.Path + " " + r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+	VoyageWebhook(srv.URL, "tok", nil)(context.Background(), nil)
+	select {
+	case s := <-got:
+		if s != "POST /events/voyage Bearer tok" {
 			t.Fatalf("webhook request: %q", s)
 		}
 	default:

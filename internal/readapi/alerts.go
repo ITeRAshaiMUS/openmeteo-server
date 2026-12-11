@@ -14,6 +14,7 @@ import (
 //	GET /read/assets/values?metric=&asset=
 //	GET /read/assets/identities
 //	GET /read/ramus/assets/{id}/fixes?since=   (no since: the latest fix only)
+//	GET /read/voyages/events?since=
 func registerAlerts(mux *http.ServeMux, r readstore.AlertReader) {
 	mux.HandleFunc("GET /read/weather/peaks", handle(func(w http.ResponseWriter, req *http.Request) error {
 		q := req.URL.Query()
@@ -80,6 +81,17 @@ func registerAlerts(mux *http.ServeMux, r readstore.AlertReader) {
 			return err
 		}
 		list, err := r.GPSFixes(req.Context(), req.PathValue("id"), since)
+		if err != nil {
+			return err
+		}
+		return writeJSON(w, list)
+	}))
+	mux.HandleFunc("GET /read/voyages/events", handle(func(w http.ResponseWriter, req *http.Request) error {
+		since, err := mustTime(req.URL.Query(), "since")
+		if err != nil {
+			return err
+		}
+		list, err := r.VoyageEvents(req.Context(), since)
 		if err != nil {
 			return err
 		}

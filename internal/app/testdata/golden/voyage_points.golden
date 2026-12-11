@@ -1,0 +1,31 @@
+OK
+Content-Type: application/json
+
+[
+  {
+    "dist_to_go_nm": 110.25,
+    "features": {
+      "local_hour": 7,
+      "sog_15m": 4.1,
+      "wind_head_kn": null
+    },
+    "time_to_go_min": 710,
+    "ts": "2026-11-18T00:10:00.000Z"
+  },
+  {
+    "dist_to_go_nm": 55.56,
+    "features": {
+      "local_hour": 13,
+      "sog_15m": 9.4,
+      "wind_head_kn": -3.2
+    },
+    "time_to_go_min": 360,
+    "ts": "2026-11-18T06:00:00.000Z"
+  },
+  {
+    "dist_to_go_nm": null,
+    "features": {},
+    "time_to_go_min": 10,
+    "ts": "2026-11-18T11:50:00.000Z"
+  }
+]

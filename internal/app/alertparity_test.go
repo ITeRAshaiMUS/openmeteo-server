@@ -74,6 +74,26 @@ func TestAlertReaderParity(t *testing.T) {
 		now.Add(-2*time.Hour).Add(123456*time.Nanosecond), now.Add(-30*time.Minute), now.Add(-10*time.Minute))
 	exec(`INSERT INTO asset_weather (asset_id, time, latitude, longitude, wave_height, wind_speed_10m) VALUES ('parity-1', $1, 1, 1, 1.3, 22.2)`, hour)
 
+	exec(`DELETE FROM collection.voyages WHERE asset_id = 'parity-1'`)
+	exec(`DELETE FROM collection.port_calls WHERE asset_id = 'parity-1'`)
+	var from, to, voy int64
+	callSQL := `INSERT INTO collection.port_calls (asset_id, kind, port_key, port_name, lat, lon, entered_ts, arrived_ts)
+		VALUES ('parity-1', $1, $2, $2, 1.25, 104.5, $3, $3) RETURNING id`
+	depart, arrive := now.Add(-5*time.Hour), now.Add(-time.Hour)
+	if err := db.QueryRow(ctx, callSQL, "port", "Port A", depart.Add(-time.Hour)).Scan(&from); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(ctx, callSQL, "unknown", nil, arrive).Scan(&to); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(ctx, `INSERT INTO collection.voyages (asset_id, from_call_id, to_call_id, depart_ts, arrive_ts, distance_nm, status)
+		VALUES ('parity-1', $1, $2, $3, $4, 12.3, 'arrived') RETURNING id`, from, to, depart, arrive).Scan(&voy); err != nil {
+		t.Fatal(err)
+	}
+	exec(`INSERT INTO collection.voyage_events (kind, asset_id, voyage_id, ts) VALUES ('departed', 'parity-1', $1, $2),
+		('gap', 'parity-1', $1, $3), ('arrived', 'parity-1', $1, $4)`, voy, depart, depart.Add(time.Hour), arrive)
+	defer exec(`DELETE FROM collection.voyages WHERE asset_id = 'parity-1'`)
+
 	local := readstore.New(db)
 	srv := httptest.NewServer(readapi.New(local))
 	defer srv.Close()
@@ -118,6 +138,16 @@ func TestAlertReaderParity(t *testing.T) {
 		a, errA := local.GPSFixes(ctx, "parity-1", s)
 		b, errB := remote.GPSFixes(ctx, "parity-1", s)
 		same("fixes", a, b, errA, errB)
+	}
+	for _, since := range []time.Time{depart.Add(-time.Minute), depart.Add(time.Minute)} {
+		a, errA := local.VoyageEvents(ctx, since)
+		b, errB := remote.VoyageEvents(ctx, since)
+		same("voyage events", a, b, errA, errB)
+	}
+	events, err := local.VoyageEvents(ctx, depart.Add(-time.Minute))
+	if err != nil || len(events) != 3 || events[0].Kind != "departed" || *events[0].FromName != "Port A" || *events[0].Lat != 1.25 ||
+		events[1].Lat != nil || events[2].ToName != nil || *events[2].DurationMin != 240 || *events[2].DistanceNm != 12.3 {
+		t.Errorf("events %s %v", must(json.Marshal(events)), err)
 	}
 }
 

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"openmeteo-server/handlers"
+	"openmeteo-server/internal/ais"
 	"openmeteo-server/internal/alertapi"
 	"openmeteo-server/internal/alertsrc"
 	"openmeteo-server/internal/cap"
@@ -27,10 +28,12 @@ import (
 	"openmeteo-server/internal/geofence"
 	"openmeteo-server/internal/notify"
 	"openmeteo-server/internal/ports"
+	"openmeteo-server/internal/positions"
 	"openmeteo-server/internal/ramus"
 	"openmeteo-server/internal/sched"
 	"openmeteo-server/internal/svcclient"
 	"openmeteo-server/internal/tides"
+	"openmeteo-server/internal/voyage"
 	"openmeteo-server/internal/zone"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -69,6 +72,11 @@ func RunAll(ctx context.Context) error {
 	}
 	handler := publicHandler(db, cfg)
 	wireLocalFenceHooks()
+	voyage.AfterEvents = func(ctx context.Context, db *pgxpool.Pool) {
+		if _, err := notify.CheckVoyages(ctx, db); err != nil {
+			log.Printf("[voyage] notifications: %v", err)
+		}
+	}
 	srv := newServer(ctx, ":"+cfg.Port, handler)
 	startCollectorJobs(ctx, db, cfg)
 	startAlertJobs(ctx, db)
@@ -116,6 +124,7 @@ func RunCollector(ctx context.Context) error {
 		return err
 	}
 	ramus.AfterIngest = collectapi.IngestWebhook(cfg.AlertsURL, cfg.InternalToken, nil)
+	voyage.AfterEvents = collectapi.VoyageWebhook(cfg.AlertsURL, cfg.InternalToken, nil)
 	warnNoToken(cfg, "collector")
 	srv := newServer(ctx, ":"+cfg.CollectorPort, svcclient.RequireToken(cfg.InternalToken, collectapi.New(db)))
 	startCollectorJobs(ctx, db, cfg)
@@ -223,6 +232,7 @@ func publicHandler(db *pgxpool.Pool, cfg *config.Config) http.Handler {
 	handlers.RegisterShipAlerts(mux, db)
 	handlers.RegisterPorts(mux, db)
 	handlers.RegisterETA(mux, db) // /eta, /eta/ports
+	handlers.RegisterVoyages(mux, db)
 	handlers.RegisterDatalog(mux, db)
 	handlers.RegisterNotifications(mux, db)
 	handlers.RegisterField(mux, db) // /field/*, /tides*, /locations/{id}/tides
@@ -258,6 +268,10 @@ func startCollectorJobs(ctx context.Context, db *pgxpool.Pool, cfg *config.Confi
 	tides.StartScheduler(ctx, db, cfg.FieldCollectIntervalMinutes)
 	ramus.StartScheduler(ctx, db)
 	ramus.StartAssetWeatherScheduler(ctx, db)
+	ramus.StartReconcileScheduler(ctx, db)
+	positions.StartScheduler(ctx, db)
+	voyage.StartScheduler(ctx, db)
+	ais.Start(ctx, db, cfg.AIS)
 	go func() {
 		if err := ports.ImportPortsIfEmpty(ctx, db); err != nil {
 			log.Printf("[ports] %v", err)

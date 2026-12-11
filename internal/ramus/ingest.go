@@ -21,10 +21,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"openmeteo-server/internal/config"
 	"openmeteo-server/internal/openmeteo"
+	"openmeteo-server/internal/positions"
 	"openmeteo-server/internal/sched"
 )
 
@@ -471,6 +473,7 @@ func syncAsset(ctx context.Context, db *pgxpool.Pool, c *Client, assetID string,
 			return fail(err) // rows of a failed window are not counted (TS: the await throws)
 		}
 		rows += n
+		buildPositions(ctx, db, assetID, w[0], w[1])
 		end := w[1]
 		if err := setState(ctx, db, assetID, syncState{lastTime: &end, status: "ok"}); err != nil {
 			return fail(err)
@@ -507,6 +510,27 @@ func refreshUsage(ctx context.Context, c *Client, force bool) error {
 	lastUsage = m
 	mu.Unlock()
 	return nil
+}
+
+// ingestAssetIDs lists the assets to ingest: wanted (RAMUS_ASSET_IDS) when given, else every active one.
+func ingestAssetIDs(ctx context.Context, db *pgxpool.Pool, wanted []string) ([]string, error) {
+	sql, args := `SELECT asset_id FROM ramus_assets WHERE active ORDER BY asset_id`, []any(nil)
+	if len(wanted) > 0 {
+		sql, args = `SELECT asset_id FROM ramus_assets WHERE asset_id = ANY($1::text[]) ORDER BY asset_id`, []any{wanted}
+	}
+	rows, err := db.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// buildPositions refreshes collection.positions for telemetry just stored in [from, to] (unix s).
+// Best effort: the readings are safe, and the nightly rebuild retries.
+func buildPositions(ctx context.Context, db *pgxpool.Pool, assetID string, from, to float64) {
+	if _, err := positions.Rebuild(ctx, db, assetID, time.Unix(int64(from), 0), time.Unix(int64(to), 0)); err != nil {
+		log.Printf("[positions] %s: %v", assetID, err)
+	}
 }
 
 // Ingest is one ingest run (ingestRamus). Never overlaps itself: while a run is in progress it
@@ -627,32 +651,9 @@ func ingestStarted(ctx context.Context, db *pgxpool.Pool, force bool) (result Ru
 		}
 	}
 
-	var ids []string
-	{
-		wanted := cfg.AssetIDs
-		var sql string
-		var args []any
-		if len(wanted) > 0 {
-			sql, args = `SELECT asset_id FROM ramus_assets WHERE asset_id = ANY($1::text[]) ORDER BY asset_id`, []any{wanted}
-		} else {
-			sql = `SELECT asset_id FROM ramus_assets WHERE active ORDER BY asset_id`
-		}
-		r, err := db.Query(ctx, sql, args...)
-		if err != nil {
-			return fail(err)
-		}
-		for r.Next() {
-			var id string
-			if err := r.Scan(&id); err != nil {
-				r.Close()
-				return fail(err)
-			}
-			ids = append(ids, id)
-		}
-		r.Close()
-		if err := r.Err(); err != nil {
-			return fail(err)
-		}
+	ids, err := ingestAssetIDs(ctx, db, cfg.AssetIDs)
+	if err != nil {
+		return fail(err)
 	}
 	for _, assetID := range ids {
 		if !quotaLeft() {

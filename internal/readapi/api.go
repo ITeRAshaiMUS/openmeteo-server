@@ -38,6 +38,7 @@ func New(r readstore.Reader) http.Handler {
 	registerStats(mux, r)
 	registerDatalog(mux, r)
 	registerEta(mux, r)
+	registerVoyages(mux, r)
 	if ar, ok := r.(readstore.AlertReader); ok {
 		registerAlerts(mux, ar)
 	}

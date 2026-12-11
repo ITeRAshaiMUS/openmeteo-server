@@ -31,6 +31,9 @@ type Ramus struct {
 	AssetIDs        []string
 	RenameAssets    []Rename
 	RenameCompanies []Rename
+	// ReconcileDays: each night, days this many days ago are fetched again for data that arrived
+	// late (1 = yesterday). Empty = off.
+	ReconcileDays []int
 }
 
 type ShipAlerts struct {
@@ -47,6 +50,20 @@ type Tiles struct {
 type AssetWeather struct {
 	IntervalMinutes float64
 	LookbackHours   float64
+}
+
+// AIS is the recorder of other vessels (off while Provider is empty).
+type AIS struct {
+	Provider string // "" = off; "aisstream" = aisstream.io or a service speaking its protocol
+	URL      string
+	APIKey   string
+	BBox     [4]float64 // south, west, north, east
+}
+
+// Voyage is the voyage builder.
+type Voyage struct {
+	IntervalMinutes float64 // 0 = off
+	GapMinutes      float64 // silence while underway that counts as a gap
 }
 
 type Config struct {
@@ -80,6 +97,8 @@ type Config struct {
 	ShipAlerts   ShipAlerts
 	Tiles        Tiles
 	AssetWeather AssetWeather
+	AIS          AIS
+	Voyage       Voyage
 }
 
 // C is the loaded configuration. Call Load once at startup (it is also loaded lazily by Get).
@@ -145,6 +164,7 @@ func Load() *Config {
 			AssetIDs:        list(os.Getenv("RAMUS_ASSET_IDS"), false),
 			RenameAssets:    ParseRenames(os.Getenv("RAMUS_RENAME_ASSETS")),
 			RenameCompanies: ParseRenames(os.Getenv("RAMUS_RENAME_COMPANIES")),
+			ReconcileDays:   days(strDefinedOK("RAMUS_RECONCILE_DAYS", "1,7")),
 		},
 		ShipAlerts: ShipAlerts{
 			URL:             strDefinedOK("SHIP_ALERTS_URL", "http://35.247.148.206:7321/api/alerts"),
@@ -158,6 +178,16 @@ func Load() *Config {
 		AssetWeather: AssetWeather{
 			IntervalMinutes: num("ASSET_WEATHER_INTERVAL_MINUTES", 30),
 			LookbackHours:   num("ASSET_WEATHER_LOOKBACK_HOURS", 48),
+		},
+		AIS: AIS{
+			Provider: strings.ToLower(strings.TrimSpace(os.Getenv("AIS_PROVIDER"))),
+			URL:      str("AIS_URL", "wss://stream.aisstream.io/v0/stream"),
+			APIKey:   os.Getenv("AIS_API_KEY"),
+			BBox:     bbox(str("AIS_BBOX", ""), [4]float64{-9, 100, 5, 131}),
+		},
+		Voyage: Voyage{
+			IntervalMinutes: num("VOYAGE_INTERVAL_MINUTES", 5),
+			GapMinutes:      num("VOYAGE_GAP_MINUTES", 30),
 		},
 	}
 	return C
@@ -182,8 +212,7 @@ func ParseRenames(value string) []Rename {
 // servicePort is the listen port of an internal service: its own variable (COLLECTOR_PORT /
 // ALERTS_PORT) when set; else, when MODE names that service, PORT (so a platform that injects
 // PORT, like Railway, needs nothing extra); else def. MODE=all and MODE=backend keep PORT for the
-// public API. cmd/collector and cmd/alerts leave MODE alone, so they keep 8091/8092 locally even
-// when .env sets PORT.
+// public API.
 func servicePort(mode, service, key, def string) string {
 	if v := str(key, ""); v != "" {
 		return v
@@ -226,6 +255,37 @@ func num(key string, def float64) float64 {
 		return 0 // NaN: every interval check treats it as disabled
 	}
 	return f
+}
+
+// bbox parses "south,west,north,east"; def when it is missing or not a valid box.
+func bbox(v string, def [4]float64) [4]float64 {
+	parts := list(v, false)
+	if len(parts) != 4 {
+		return def
+	}
+	var b [4]float64
+	for i, p := range parts {
+		f, err := strconv.ParseFloat(p, 64)
+		if err != nil {
+			return def
+		}
+		b[i] = f
+	}
+	if !(b[0] >= -90 && b[0] < b[2] && b[2] <= 90 && b[1] >= -180 && b[1] < b[3] && b[3] <= 180) {
+		return def
+	}
+	return b
+}
+
+// days parses "1,7" into positive day counts; anything else in the list is ignored.
+func days(v string) []int {
+	var out []int
+	for _, s := range list(v, false) {
+		if n, err := strconv.Atoi(s); err == nil && n > 0 && !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 func list(v string, upper bool) []string {

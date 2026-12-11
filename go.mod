@@ -3,6 +3,7 @@ module openmeteo-server
 go 1.27.4
 
 require (
+	github.com/coder/websocket v1.8.16
 	github.com/golang/geo v0.0.0-20261106073233-5e8d6967632a
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/joho/godotenv v1.5.1

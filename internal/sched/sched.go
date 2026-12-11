@@ -66,3 +66,35 @@ func Minutes(m float64) time.Duration { return time.Duration(m * float64(time.Mi
 
 // Seconds converts a number of seconds from config to a duration.
 func Seconds(s float64) time.Duration { return time.Duration(s * float64(time.Second)) }
+
+// NextDaily is the first time after now that is hour o'clock at a UTC offset of tzHours.
+func NextDaily(now time.Time, hour, tzHours int) time.Time {
+	l := now.In(time.FixedZone("", tzHours*3600))
+	next := time.Date(l.Year(), l.Month(), l.Day(), hour, 0, 0, 0, l.Location())
+	if !next.After(now) {
+		next = next.AddDate(0, 0, 1)
+	}
+	return next
+}
+
+// Daily runs fn every day at hour o'clock (UTC offset tzHours) until ctx is done. Runs never
+// overlap; panics are logged, not fatal. A restart does not trigger a run.
+func Daily(ctx context.Context, name string, hour, tzHours int, fn func(context.Context)) {
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Until(NextDaily(time.Now(), hour, tzHours))):
+			}
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						log.Printf("%s: panic: %v", name, r)
+					}
+				}()
+				fn(ctx)
+			}()
+		}
+	}()
+}

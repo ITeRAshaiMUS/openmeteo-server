@@ -13,6 +13,7 @@
 //	POST /field/collect                  field.CollectFields result
 //	POST /field/series                   field.LoadFieldSeries (body {type, points}) for the zone rules
 //	POST /history                        {"start","end","fetched","fromCache"} (body {date, before?, after?})
+//	POST /voyages/stops/{id}/confirm     {"extraPortId"} (body {name, radiusKm?}) | 404 {"error"}
 //	POST /ramus/sync                     202 {"started": true} | 409 {"error"} | 400 {"error"}
 //	GET  /field/{type}/{step}/{tx}/{ty}  one field tile
 //	GET  /tides?lat=&lon=                tide series
@@ -74,6 +75,7 @@ func New(db *pgxpool.Pool) http.Handler {
 	mux.HandleFunc("GET /field/{type}/{step}/{tx}/{ty}", handlers.FieldTileHandler(db))
 	mux.HandleFunc("GET /tides", handlers.TidesHandler(db))
 	mux.HandleFunc("GET /locations/{id}/tides", handlers.LocationTidesHandler(db))
+	mux.HandleFunc("POST /voyages/stops/{id}/confirm", handlers.VoyageConfirmHandler(db))
 	mux.Handle("/read/", gzhttp.GzipHandler(readapi.New(readstore.New(db))))
 	return mux
 }
@@ -135,36 +137,46 @@ func FieldSeriesHandler(load func(ctx context.Context, t field.SeriesType, point
 	})
 }
 
-// WebhookTimeout bounds the "ramus ingested" webhook so an unreachable alert service never holds
-// up an ingest run for long.
+// WebhookTimeout bounds a webhook call so an unreachable alert service never holds
+// up a collection run for long.
 const WebhookTimeout = 5 * time.Second
 
 // IngestWebhook returns a ramus.AfterIngest hook that tells the alert service a RAMUS ingest just
 // finished: POST {alertsURL}/events/ramus-ingested. Best effort: failures are logged, never
 // returned (the alert service also polls as a fallback). token is INTERNAL_TOKEN ("" = none).
 func IngestWebhook(alertsURL, token string, client *http.Client) func(ctx context.Context, db *pgxpool.Pool) {
+	return webhook("[zones] ingest webhook", alertsURL+"/events/ramus-ingested", token, client)
+}
+
+// VoyageWebhook returns a voyage.AfterEvents hook that tells the alert service there are new voyage
+// events: POST {alertsURL}/events/voyage. Best effort, like IngestWebhook.
+func VoyageWebhook(alertsURL, token string, client *http.Client) func(ctx context.Context, db *pgxpool.Pool) {
+	return webhook("[voyage] event webhook", alertsURL+"/events/voyage", token, client)
+}
+
+// webhook returns a hook that POSTs {} to url; name starts its log lines.
+func webhook(name, url, token string, client *http.Client) func(ctx context.Context, db *pgxpool.Pool) {
 	if client == nil {
 		client = &http.Client{Timeout: WebhookTimeout}
 	}
-	url := alertsURL + "/events/ramus-ingested"
 	return func(ctx context.Context, _ *pgxpool.Pool) {
 		ctx, cancel := context.WithTimeout(ctx, WebhookTimeout)
 		defer cancel()
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader([]byte("{}")))
 		if err != nil {
-			log.Printf("[zones] ingest webhook: %v", err)
+			log.Printf("%s: %v", name, err)
 			return
 		}
 		req.Header.Set("Content-Type", "application/json")
 		svcclient.SetAuth(req, token)
 		res, err := client.Do(req)
 		if err != nil {
-			log.Printf("[zones] ingest webhook to %s failed: %v", url, err)
+			log.Printf("%s to %s failed: %v", name, url, err)
 			return
 		}
 		res.Body.Close()
 		if res.StatusCode >= 300 {
-			log.Printf("[zones] ingest webhook to %s: HTTP %d", url, res.StatusCode)
+			log.Printf("%s to %s: HTTP %d", name, url, res.StatusCode)
 		}
 	}
 }

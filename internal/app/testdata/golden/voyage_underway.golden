@@ -1,0 +1,26 @@
+OK
+Content-Type: application/json
+
+{
+  "arrive_ts": null,
+  "asset_id": "a1",
+  "asset_name": "KM Satu",
+  "depart_ts": "2026-11-20T00:00:00.000Z",
+  "distance_nm": 40.1,
+  "duration_min": null,
+  "from": {
+    "call_id": 3,
+    "kind": "unknown",
+    "lat": -6.3,
+    "lon": 107.5,
+    "port_key": null,
+    "port_name": null
+  },
+  "id": 3,
+  "max_gap_min": 10,
+  "queue_min": null,
+  "status": "underway",
+  "to": null,
+  "unusable_reason": null,
+  "usable": false
+}

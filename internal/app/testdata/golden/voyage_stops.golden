@@ -1,0 +1,23 @@
+OK
+Content-Type: application/json
+
+[
+  {
+    "arrived_ts": "2026-11-20T02:00:00.000Z",
+    "asset_id": "a3",
+    "asset_name": "a3",
+    "call_id": 5,
+    "departed_ts": null,
+    "lat": -5.1,
+    "lon": 105.2
+  },
+  {
+    "arrived_ts": "2026-11-19T13:00:00.000Z",
+    "asset_id": "a1",
+    "asset_name": "KM Satu",
+    "call_id": 3,
+    "departed_ts": "2026-11-20T00:00:00.000Z",
+    "lat": -6.3,
+    "lon": 107.5
+  }
+]

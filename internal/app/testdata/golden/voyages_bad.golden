@@ -1,0 +1,6 @@
+Bad Request
+Content-Type: application/json
+
+{
+  "error": "from must be an RFC 3339 time or YYYY-MM-DD"
+}

@@ -72,3 +72,8 @@ func Handle(fn func(http.ResponseWriter, *http.Request) error) http.HandlerFunc 
 
 // WriteJSON writes v as JSON with the given status, like the package's routes.
 func WriteJSON(w http.ResponseWriter, status int, v any) { writeJSON(w, status, v) }
+
+// VoyageConfirmHandler is POST /voyages/stops/{id}/confirm (register it with that path wildcard).
+func VoyageConfirmHandler(db *pgxpool.Pool) http.HandlerFunc {
+	return handle(newVoyageAPI(db).confirmStop)
+}

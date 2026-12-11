@@ -17,7 +17,7 @@ import (
 // through the Read API (internal/readapi); docs/sql/roles.sql revokes their SELECT on them.
 var collectionTables = regexp.MustCompile(`\b(weather_readings|collection_runs|field_points|tide_sea_points|tide_series|` +
 	`ramus_assets|ramus_assets_v|ramus_renames|ramus_devices|ramus_readings|ramus_sync_state|ramus_runs|` +
-	`asset_weather|ports|wpi_ports|port_imports)\b`)
+	`asset_weather|ports|wpi_ports|port_imports)\b|\bcollection\.\w+`)
 
 var sqlVerb = regexp.MustCompile(`(?i)\b(select|insert|update|delete|from|join)\b`)
 
@@ -25,6 +25,7 @@ var sqlVerb = regexp.MustCompile(`(?i)\b(select|insert|update|delete|from|join)\
 // tables, because only the collector (or MODE=all) runs them.
 var readGuardAllowed = map[string]bool{
 	"handlers/db.go:*":             true, // the schema (Migrate)
+	"handlers/db_collection.go:*":  true, // the collection schema (Migrate)
 	"handlers/history.go:coverage": true, // POST /history: proxied to the collector in MODE=backend
 }
 
