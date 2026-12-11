@@ -154,6 +154,70 @@ CREATE TABLE IF NOT EXISTS collection.voyage_events (
   UNIQUE (kind, voyage_id, ts)
 );
 CREATE INDEX IF NOT EXISTS voyage_events_ts_idx ON collection.voyage_events (ts);
+
+-- Phase 4: the learned ETA (internal/etalearn). eta_speeds and port_waits are rebuilt every night
+-- from voyage_points and port_calls. asset_id '*' = every vessel; route '*' = every route.
+CREATE TABLE IF NOT EXISTS collection.eta_speeds (
+  route       TEXT NOT NULL,              -- "<from key>><to key>" or '*'
+  asset_id    TEXT NOT NULL,              -- or '*'
+  wave_bin    SMALLINT NOT NULL,          -- etalearn.WaveBin; -1 = any
+  head_bin    SMALLINT NOT NULL,          -- etalearn.HeadBin; -1 = any
+  median_kn   REAL NOT NULL,              -- speed made good along the reference route
+  p25_kn      REAL NOT NULL,
+  p75_kn      REAL NOT NULL,
+  samples     INT NOT NULL,               -- 30-minute windows
+  voyages     INT NOT NULL,
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (route, asset_id, wave_bin, head_bin)
+);
+-- Time from entering a port's zone (or first stop) to berthing.
+CREATE TABLE IF NOT EXISTS collection.port_waits (
+  port_key    TEXT NOT NULL,
+  asset_id    TEXT NOT NULL,              -- or '*'
+  median_min  REAL NOT NULL,
+  p75_min     REAL NOT NULL,
+  samples     INT NOT NULL,
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (port_key, asset_id)
+);
+-- Where a vessel is going. The only table the Mentari backend writes.
+CREATE TABLE IF NOT EXISTS collection.voyage_plans (
+  id                BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  asset_id          TEXT NOT NULL,
+  to_port_key       TEXT,                 -- ports.key or 'extra:<id>'; null = a bare position
+  to_name           TEXT,
+  to_lat            DOUBLE PRECISION NOT NULL,
+  to_lon            DOUBLE PRECISION NOT NULL,
+  planned_depart_ts TIMESTAMPTZ,
+  draft_m           REAL,
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  closed_at         TIMESTAMPTZ           -- set when the vessel arrives there, or the plan is cancelled
+);
+CREATE UNIQUE INDEX IF NOT EXISTS voyage_plans_open_idx ON collection.voyage_plans (asset_id) WHERE closed_at IS NULL;
+-- Every ETA the collector made for an underway voyage, scored once it arrives.
+CREATE TABLE IF NOT EXISTS collection.eta_predictions (
+  id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  asset_id       TEXT NOT NULL,
+  voyage_id      BIGINT NOT NULL REFERENCES collection.voyages (id) ON DELETE CASCADE,
+  plan_id        BIGINT,
+  run_ts         TIMESTAMPTZ NOT NULL,    -- the position time it was made from
+  model          TEXT NOT NULL,           -- baseline | learned-v1 | ais
+  dist_to_go_nm  REAL,
+  speed_kn       REAL,
+  wait_min       REAL,
+  eta_ts         TIMESTAMPTZ NOT NULL,    -- arrival at the destination zone
+  actual_ts      TIMESTAMPTZ,             -- voyages.arrive_ts, once arrived there
+  error_min      REAL,                    -- eta_ts - actual_ts
+  details        JSONB,
+  UNIQUE (voyage_id, model, run_ts)
+);
+CREATE INDEX IF NOT EXISTS eta_predictions_open_idx ON collection.eta_predictions (voyage_id) WHERE actual_ts IS NULL;
+-- A RAMUS vessel's AIS identity.
+CREATE TABLE IF NOT EXISTS collection.vessel_links (
+  asset_id  TEXT PRIMARY KEY,
+  mmsi      BIGINT UNIQUE,
+  imo       BIGINT
+);
 `
 
 // hypertables are the collection tables that become TimescaleDB hypertables, compressed after 10

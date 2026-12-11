@@ -23,7 +23,7 @@
 -- owner role (one service or a deploy step with MIGRATE unset), then start the services under these
 -- roles with MIGRATE=false, which skips Migrate.
 --
--- Table ownership follows the code as of 2026-12-08 (schema in handlers/db.go, writes found by grep).
+-- Table ownership follows the code as of 2026-12-11 (schema in handlers/db.go, writes found by grep).
 -- Foreign-key cascades (e.g. deleting a location deletes its weather_readings) run with the table
 -- owner's rights, so they need no extra grants.
 
@@ -92,6 +92,14 @@ GRANT USAGE ON SCHEMA collection TO mentari_collection;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA collection TO mentari_collection;
 ALTER DEFAULT PRIVILEGES IN SCHEMA collection
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO mentari_collection;
+
+-- Phase 4 (learned ETA): eta_speeds, port_waits, eta_predictions, voyage_plans and vessel_links are
+-- collection tables too, so the two grants above cover them. Their ids are GENERATED ... AS IDENTITY,
+-- which needs no sequence grant. voyage_plans is the one collection table the Mentari backend
+-- writes, but through the collector (handlers/voyageplans.go proxies /voyage-plans in
+-- MODE=backend), so the write runs under mentari_collection. GET /eta (learned block) and
+-- GET /eta/accuracy read through the Read API as well: mentari_backend and mentari_alerts still get
+-- nothing in this schema.
 
 -- Port import (ports.ImportPortsIfEmpty, cmd/ports-import) upserts each port's zone into geofences,
 -- a user table. Known Phase 1 leftover.

@@ -29,7 +29,7 @@ type EtaPort struct {
 	Locode   *string `json:"locode"`
 }
 
-// EtaReader: the reads GET /eta and /eta/ports need.
+// EtaReader: the reads GET /eta, /eta/ports and /eta/accuracy need.
 type EtaReader interface {
 	// EtaFix is the asset's latest GPS fix, nil when it has none; the 6 h average counts the
 	// readings at or above minMovingKn.
@@ -37,6 +37,11 @@ type EtaReader interface {
 	// EtaPorts is up to 8 ports whose name or locode name is ILIKE contains or whose locode is
 	// ILIKE prefix (LIKE patterns, already escaped), best matches first; never nil.
 	EtaPorts(ctx context.Context, contains, prefix string) ([]EtaPort, error)
+	// EtaLearned is what the learned ETA needs for the asset heading to toLat/toLon (eta_learned.go);
+	// never nil from the database.
+	EtaLearned(ctx context.Context, assetID string, toLat, toLon float64) (*EtaLearned, error)
+	// EtaAccuracy is the error of the scored predictions per model, by model name; never nil.
+	EtaAccuracy(ctx context.Context, route, assetID string, since time.Time) ([]EtaAccuracy, error)
 }
 
 func (s *Store) EtaFix(ctx context.Context, assetID string, minMovingKn float64) (*EtaFix, error) {

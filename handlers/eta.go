@@ -4,14 +4,19 @@ package handlers
 //
 //	GET /eta?asset=<id>&to=<lat>,<lon>[&speed=<knots>][&draft=<metres>][&fresh=1]
 //	GET /eta/ports?q=<text>   (destination search: imported ports & anchorages, then ~1,600 world ports)
+//	GET /eta/accuracy?route=&asset=&since=   (error of the stored predictions per model, after arrival)
 //
 // The routing itself is internal/eta (depth grid via internal/waterrouter, shipping lanes via
 // internal/searoute). Speed: the one given, else the asset's current speed over ground, else its
 // average moving speed over the last 6 hours, else 10 kn.
+//
+// The learned ETA (internal/etalearn) comes alongside as "learned", when past voyages give the
+// asset enough to go on; it does not change the other fields.
 
 import (
 	"context"
 	"errors"
+	"log"
 	"math"
 	"net/http"
 	"net/url"
@@ -25,6 +30,7 @@ import (
 	"golang.org/x/text/language"
 
 	"openmeteo-server/internal/eta"
+	"openmeteo-server/internal/etalearn"
 	"openmeteo-server/internal/geo"
 	"openmeteo-server/internal/readstore"
 	"openmeteo-server/internal/searoute"
@@ -42,6 +48,10 @@ type etaAPI struct {
 	localPorts func(ctx context.Context, contains, prefix string) ([]etaLocalPort, error)
 	// route is eta.Route (replaceable in tests).
 	route func(ctx context.Context, assetID string, from, to eta.LonLat, minDepth float64, fresh bool) (*eta.Plan, time.Time, error)
+	// learned is the reader's EtaLearned; nil: no learned ETA.
+	learned func(ctx context.Context, assetID string, toLat, toLon float64) (*readstore.EtaLearned, error)
+	// accuracy is the reader's EtaAccuracy.
+	accuracy func(ctx context.Context, route, assetID string, since time.Time) ([]readstore.EtaAccuracy, error)
 }
 
 // RegisterETA registers GET /eta and GET /eta/ports on mux.
@@ -54,6 +64,12 @@ func RegisterETA(mux *http.ServeMux, db *pgxpool.Pool) {
 			return readerFor(db).EtaPorts(ctx, c, p)
 		},
 		route: eta.Route,
+		learned: func(ctx context.Context, id string, lat, lon float64) (*readstore.EtaLearned, error) {
+			return readerFor(db).EtaLearned(ctx, id, lat, lon)
+		},
+		accuracy: func(ctx context.Context, route, id string, since time.Time) ([]readstore.EtaAccuracy, error) {
+			return readerFor(db).EtaAccuracy(ctx, route, id, since)
+		},
 	}
 	go searoute.Warm() // parse the lane network now rather than on the first long route
 	e.register(mux)
@@ -64,6 +80,7 @@ func (e *etaAPI) register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /eta/{$}", handle(e.eta))
 	mux.HandleFunc("GET /eta/ports", handle(e.ports))
 	mux.HandleFunc("GET /eta/ports/{$}", handle(e.ports))
+	mux.HandleFunc("GET /eta/accuracy", handle(e.accuracyReport))
 }
 
 // etaQuery is String(req.query[key] ?? "") under Express' query parser: repeated keys join with ",".
@@ -119,6 +136,73 @@ type etaResponse struct {
 	// Route and Approach are [lat, lon] lists for the map.
 	Route    [][2]float64   `json:"route"`
 	Approach [][][2]float64 `json:"approach"`
+	// Learned is the ETA from past voyages; absent when there are too few of them.
+	Learned *etaLearnedJSON `json:"learned,omitempty"`
+}
+
+// etaLearnedJSON is etalearn.Result for the client. Times as "eta".
+type etaLearnedJSON struct {
+	ETA      string `json:"eta"` // arrival at the destination zone
+	EarlyETA string `json:"earlyEta"`
+	LateETA  string `json:"lateEta"`
+	// BerthETA is ETA + the port's learned waiting time; nil when the port has too few calls.
+	BerthETA        *string  `json:"berthEta"`
+	SpeedKnots      float64  `json:"speedKnots"`
+	SpeedLowKnots   float64  `json:"speedLowKnots"`
+	SpeedHighKnots  float64  `json:"speedHighKnots"`
+	Level           string   `json:"level"` // etalearn.Level*
+	Samples         int      `json:"samples"`
+	Voyages         int      `json:"voyages"`
+	PortWaitMinutes *float64 `json:"portWaitMinutes"`
+	WaitLevel       *string  `json:"waitLevel"` // port-vessel | port
+	Route           *string  `json:"route"`     // "<from key>><to key>"; nil when either is unknown
+	FromPort        *string  `json:"fromPort"`
+	ToPort          *string  `json:"toPort"`
+	DistanceNm      float64  `json:"distanceNm"`
+	// DistanceSource: "route" = left along the voyage's reference route, "plan" = this route's distance.
+	DistanceSource string `json:"distanceSource"`
+}
+
+// etaLearnedFor is the learned ETA from l and the planned distance, nil when Predict has none.
+func etaLearnedFor(assetID string, fix *etaFix, l *readstore.EtaLearned, planNm float64) *etaLearnedJSON {
+	dist, source := planNm, "plan"
+	if l.DistToGoNm != nil {
+		dist, source = *l.DistToGoNm, "route"
+	}
+	in := etalearn.Input{AssetID: assetID, Route: l.Route, DistToGoNm: dist, At: fix.Time, WaveM: l.WaveM, WindHeadKn: l.WindHeadKn}
+	if l.ToPort != nil {
+		in.ToPortKey = l.ToPort.Key
+	}
+	res := etalearn.Predict(in, l.Tables())
+	if res == nil {
+		return nil
+	}
+	round1 := func(f float64) float64 { return geo.JSRound(f*10) / 10 }
+	out := &etaLearnedJSON{
+		ETA: jsISO(res.ETA), EarlyETA: jsISO(res.EarlyETA), LateETA: jsISO(res.LateETA),
+		SpeedKnots: round1(res.SpeedKn), SpeedLowKnots: round1(res.SpeedLowKn), SpeedHighKnots: round1(res.SpeedHighKn),
+		Level: res.Level, Samples: res.Samples, Voyages: res.Voyages,
+		DistanceNm: round1(dist), DistanceSource: source,
+	}
+	if res.BerthETA != nil {
+		b := jsISO(*res.BerthETA)
+		out.BerthETA = &b
+	}
+	if res.WaitMin != nil {
+		m := geo.JSRound(*res.WaitMin)
+		out.PortWaitMinutes = &m
+		out.WaitLevel = &res.WaitLevel
+	}
+	if l.Route != "" {
+		out.Route = &l.Route
+	}
+	if l.Underway != nil && l.Underway.FromName != "" {
+		out.FromPort = &l.Underway.FromName
+	}
+	if l.ToPort != nil {
+		out.ToPort = &l.ToPort.Name
+	}
+	return out
 }
 
 func etaLatLonList(pts []eta.LonLat) [][2]float64 {
@@ -176,6 +260,19 @@ func (e *etaAPI) eta(w http.ResponseWriter, r *http.Request) error {
 	if etaFinite(draft) && draft > 0 {
 		minDepth = draft
 	}
+	// The learned ETA's reads run while the route is worked out.
+	type learnedRead struct {
+		l   *readstore.EtaLearned
+		err error
+	}
+	var learnedCh chan learnedRead
+	if e.learned != nil {
+		learnedCh = make(chan learnedRead, 1)
+		go func() {
+			l, err := e.learned(r.Context(), assetID, toLat, toLon)
+			learnedCh <- learnedRead{l, err}
+		}()
+	}
 	freshVals := q["fresh"]
 	fresh := len(freshVals) == 1 && freshVals[0] == "1"
 	plan, calculatedAt, err := e.route(r.Context(), assetID, from, to, minDepth, fresh)
@@ -202,6 +299,14 @@ func (e *etaAPI) eta(w http.ResponseWriter, r *http.Request) error {
 	if minDepth != 0 {
 		draftMeters = &minDepth
 	}
+	var learned *etaLearnedJSON
+	if learnedCh != nil {
+		if lr := <-learnedCh; lr.err != nil {
+			log.Printf("[eta] learned: %v", lr.err)
+		} else if lr.l != nil {
+			learned = etaLearnedFor(assetID, fix, lr.l, distanceNm)
+		}
+	}
 	passages := plan.Passages
 	if passages == nil {
 		passages = []string{}
@@ -225,7 +330,28 @@ func (e *etaAPI) eta(w http.ResponseWriter, r *http.Request) error {
 		RouteCalculatedAt: jsISO(calculatedAt),
 		Route:             etaLatLonList(plan.Path),
 		Approach:          approach,
+		Learned:           learned,
 	})
+	return nil
+}
+
+// GET /eta/accuracy?route=&asset=&since=: per model, how far the predictions of arrived voyages
+// were off. since is RFC 3339 or YYYY-MM-DD (UTC); without it every prediction counts.
+func (e *etaAPI) accuracyReport(w http.ResponseWriter, r *http.Request) error {
+	q := r.URL.Query()
+	since, err := voyageTime(r, "since", false)
+	if err != nil {
+		return err
+	}
+	var from time.Time
+	if since != nil {
+		from = *since
+	}
+	list, err := e.accuracy(r.Context(), strings.TrimSpace(q.Get("route")), strings.TrimSpace(q.Get("asset")), from)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, list)
 	return nil
 }
 

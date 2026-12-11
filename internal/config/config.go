@@ -64,6 +64,8 @@ type AIS struct {
 type Voyage struct {
 	IntervalMinutes float64 // 0 = off
 	GapMinutes      float64 // silence while underway that counts as a gap
+	// EtaIntervalMinutes: how often the learned-ETA job predicts and scores (0 = off).
+	EtaIntervalMinutes float64
 }
 
 type Config struct {
@@ -186,8 +188,9 @@ func Load() *Config {
 			BBox:     bbox(str("AIS_BBOX", ""), [4]float64{-9, 100, 5, 131}),
 		},
 		Voyage: Voyage{
-			IntervalMinutes: num("VOYAGE_INTERVAL_MINUTES", 5),
-			GapMinutes:      num("VOYAGE_GAP_MINUTES", 30),
+			IntervalMinutes:    num("VOYAGE_INTERVAL_MINUTES", 5),
+			GapMinutes:         num("VOYAGE_GAP_MINUTES", 30),
+			EtaIntervalMinutes: num("ETA_LEARN_INTERVAL_MINUTES", 10),
 		},
 	}
 	return C

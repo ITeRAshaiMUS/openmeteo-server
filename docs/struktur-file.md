@@ -53,6 +53,11 @@ cmd/
 │   └── main.go         Isi collection.positions dari data kapal yang sudah tersimpan. Aman diulang.
 ├── voyage-backfill/
 │   └── main.go         Isi voyage dari collection.positions. Jalankan setelah positions-backfill.
+├── eta-eval/
+│   ├── main.go         Uji ETA belajar di voyage lama (tiap voyage ditebak dari voyage lain),
+│   │                   bandingkan dengan ETA lama. Hanya membaca. Jalankan setelah voyage-backfill.
+│   ├── eval.go         Hitungannya (tanpa database): error per jarak waktu, per rute, waktu antri.
+│   └── eval_test.go    Test dengan voyage buatan.
 └── tiles-seed/
     └── main.go         Unduh gambar peta laut lebih awal untuk satu area dan zoom,
                         supaya nanti peta cepat dibuka.
@@ -132,8 +137,13 @@ handlers/
 │
 ├── eta.go              Perkiraan kapal tiba.
 ├── voyages.go          Daftar perjalanan, dan konfirmasi jetty.
-│                         GET /eta                           rute, jarak, waktu tiba
+│                         GET /eta                           rute, jarak, waktu tiba (+ blok `learned`)
 │                         GET /eta/ports?q=                  cari pelabuhan tujuan
+│                         GET /eta/accuracy                  error ETA tiap model setelah kapal tiba
+├── voyageplans.go      Rencana voyage: kapal mau ke mana.
+│                         GET, POST /voyage-plans            daftar / buat rencana
+│                         DELETE /voyage-plans/{id}          batalkan rencana
+│                         Tabel: collection.voyage_plans
 │
 ├── datalog.go          Halaman Data log (tabel data kapal dan cuaca, bisa ekspor CSV).
 │                         GET /datalog/sources               pilihan sumber data
@@ -239,7 +249,8 @@ internal/
 │   ├── build.go                Simpan kunjungan, voyage, dan event. Jadwal 5 menit + jam 06.00.
 │   ├── route.go                Rute acuan per pasangan pelabuhan.
 │   ├── features.go             Label dan fitur tiap titik (sisa jarak, cuaca, kecepatan).
-│   └── confirm.go              Jadikan stop tak dikenal sebagai pelabuhan.
+│   ├── confirm.go              Jadikan stop tak dikenal sebagai pelabuhan.
+│   └── export.go               Zona, rute, sisa jarak, dan cuaca untuk ETA belajar (etalearn).
 │                                 Tabel: collection.port_calls, voyages, voyage_points, routes,
 │                                 extra_ports, voyage_events
 ├── ais/                        Perekam kapal lain (AIS). Mati selama AIS_PROVIDER kosong.
@@ -395,6 +406,16 @@ internal/
 │   ├── eta_test.go             Tiap tahap rute dibandingkan golden.
 │   └── testdata/gen_real.mts   Pembuat golden dari kode TypeScript dengan peta asli.
 │
+├── etalearn/                   ETA belajar (Fase 4): kecepatan nyata per rute, kapal, dan cuaca,
+│   │                           plus waktu antri di pelabuhan, dari voyage lama.
+│   ├── etalearn.go             Hitungan tanpa database: kelas ombak/angin, jendela 30 menit,
+│   │                           rangkum jadi tabel, tebak ETA dari level paling spesifik (Predict).
+│   ├── load.go                 Baca tabel belajar dan voyage yang sedang jalan.
+│   ├── train.go                Baca voyage lama dan bangun ulang tabel tiap malam.
+│   ├── job.go                  Jadwal: simpan prediksi tiap ETA_LEARN_INTERVAL_MINUTES, nilai setelah tiba.
+│   └── score.go                Nilai prediksi dengan jam tiba sebenarnya.
+│                                 Tabel: collection.eta_speeds, port_waits, eta_predictions
+│
 ├── waterrouter/                Rute jarak dekat (sampai sekitar 500 mil laut).
 │   ├── waterrouter.go          Cari jalan terpendek di air (algoritma A*), hindari daratan dan
 │   │                           perairan dangkal.
@@ -513,6 +534,8 @@ docs/
 └── sql/
     ├── roles.sql               Membuat user database terpisah per service. Dijalankan manual.
     ├── cek-fase2.sql           Cek kelengkapan dan kualitas posisi kapal. Hanya membaca.
+    ├── cek-fase3.sql           Cek voyage, kunjungan, dan label. Hanya membaca.
+    ├── cek-fase4.sql           Cek ETA belajar: tabel kecepatan, antri, prediksi, error. Hanya membaca.
     └── timescale-ramus-readings.sql   Kompresi ramus_readings. Dipakai oleh timescale.md.
 
 scripts/

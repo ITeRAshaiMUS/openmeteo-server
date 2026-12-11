@@ -64,7 +64,7 @@ Penjelasan **tiap file** ada di [struktur-file.md](struktur-file.md).
 | Data kapal | `ramus.go` | `ramus/` |
 | Cuaca kota | `locations.go` | `collector/`, `openmeteo/` |
 | Angin, ombak, pasang surut di peta | `field.go` | `field/`, `tides/` |
-| ETA (perkiraan tiba) | `eta.go` | `eta/`, `searoute/`, `waterrouter/` |
+| ETA (perkiraan tiba) | `eta.go`, `voyageplans.go` | `eta/`, `etalearn/` (ETA belajar), `searoute/`, `waterrouter/` |
 | Peringatan cuaca resmi | `alerts.go` | `cap/` |
 | Alarm kapal | `shipalerts.go` | `ramus/shipalerts.go` |
 | Notifikasi dan aturannya | `notifications.go` | `notify/` |
