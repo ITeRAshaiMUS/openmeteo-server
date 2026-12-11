@@ -31,7 +31,9 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 RUN go build -trimpath -ldflags='-s -w' -o /out/server . \
- && go build -trimpath -ldflags='-s -w' -o /out/ports-import ./cmd/ports-import
+ && go build -trimpath -ldflags='-s -w' -o /out/ports-import ./cmd/ports-import \
+ && go build -trimpath -ldflags='-s -w' -o /out/positions-backfill ./cmd/positions-backfill \
+ && go build -trimpath -ldflags='-s -w' -o /out/voyage-backfill ./cmd/voyage-backfill
 
 # ---------- client source: git fetch (default) ----------
 FROM alpine:${ALPINE_VERSION} AS client-fetch
@@ -84,7 +86,7 @@ RUN apk add --no-cache ca-certificates tzdata \
  && mkdir -p /app/tile-cache \
  && chown mentari:mentari /app/tile-cache
 WORKDIR /app
-COPY --from=go /out/server /out/ports-import /app/
+COPY --from=go /out/server /out/ports-import /out/positions-backfill /out/voyage-backfill /app/
 COPY --from=client /app/client/dist /app/client/dist
 # Listen port per MODE: all/backend PORT (4000); collector COLLECTOR_PORT, else PORT, else 8091;
 # alerts ALERTS_PORT, else PORT, else 8092. Platforms (Railway) also probe /health themselves.

@@ -33,3 +33,21 @@ func TestServicePorts(t *testing.T) {
 		})
 	}
 }
+
+func TestDaysAndBBox(t *testing.T) {
+	if got := days("1, 7,x,0,-2,7"); len(got) != 2 || got[0] != 1 || got[1] != 7 {
+		t.Errorf("days = %v", got)
+	}
+	if got := days(""); len(got) != 0 {
+		t.Errorf("days(\"\") = %v", got)
+	}
+	def := [4]float64{1, 2, 3, 4}
+	if got := bbox("-9, 100,5,131", def); got != [4]float64{-9, 100, 5, 131} {
+		t.Errorf("bbox = %v", got)
+	}
+	for _, bad := range []string{"", "1,2,3", "5,100,-9,131", "a,b,c,d", "-91,0,1,1"} {
+		if got := bbox(bad, def); got != def {
+			t.Errorf("bbox(%q) = %v", bad, got)
+		}
+	}
+}

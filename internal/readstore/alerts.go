@@ -11,7 +11,7 @@ import (
 )
 
 // AlertReader is every read of collection data the alert service makes (city and asset rules,
-// asset zone crossings, ship alerts). *Store implements it on the database (MODE=all and the
+// asset zone crossings, ship alerts, voyage events). *Store implements it on the database (MODE=all and the
 // collector's Read API); *svcclient.Collector implements it over the Read API (MODE=alerts).
 //
 // It is kept out of Reader on purpose: the backend never needs it.
@@ -36,6 +36,10 @@ type AlertReader interface {
 	// the latest one, else every fix with time > since, ascending, at most 20000. Times keep the
 	// database precision (microseconds). Never nil.
 	GPSFixes(ctx context.Context, assetID string, since *time.Time) ([]GPSFix, error)
+
+	// VoyageEvents returns the voyage events (departed, arrived, gap) with ts >= since, ascending.
+	// Never nil.
+	VoyageEvents(ctx context.Context, since time.Time) ([]VoyageEvent, error)
 }
 
 // PeakQuery is the input of WeatherPeaks.

@@ -86,6 +86,13 @@ GRANT INSERT, UPDATE, DELETE ON
   ports, wpi_ports, port_imports
 TO mentari_collection;
 
+-- The collection schema (positions, weather and AIS history; handlers/db_collection.go) is the
+-- collector's alone: the other two roles get nothing in it.
+GRANT USAGE ON SCHEMA collection TO mentari_collection;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA collection TO mentari_collection;
+ALTER DEFAULT PRIVILEGES IN SCHEMA collection
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO mentari_collection;
+
 -- Port import (ports.ImportPortsIfEmpty, cmd/ports-import) upserts each port's zone into geofences,
 -- a user table. Known Phase 1 leftover.
 GRANT INSERT, UPDATE ON geofences TO mentari_collection;

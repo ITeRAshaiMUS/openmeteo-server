@@ -580,6 +580,12 @@ func CheckAll(ctx context.Context, db *pgxpool.Pool) (int, error) {
 		return 0, nil
 	}
 	defer checking.Store(false)
+	// The fallback of the collector's webhook. On its own: voyages must not stop the other checks
+	// (e.g. an older collector without the route), nor the other way round.
+	voyageMade, err := CheckVoyages(ctx, db)
+	if err != nil {
+		log.Printf("[notify] voyages: %v", err)
+	}
 	settings, err := store.LoadSettings(ctx, db)
 	if err != nil {
 		return 0, err
@@ -599,7 +605,7 @@ func CheckAll(ctx context.Context, db *pgxpool.Pool) (int, error) {
 	if _, err := db.Exec(ctx, `DELETE FROM notify_seen WHERE seen_at < now() - interval '30 days' AND key NOT LIKE 'rule:%'`); err != nil {
 		return 0, err
 	}
-	return capMade + ruleMade, nil
+	return voyageMade + capMade + ruleMade, nil
 }
 
 // StartScheduler runs CheckAll 45 s after start (after the first CAP ingest) and every `minutes`

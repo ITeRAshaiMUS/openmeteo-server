@@ -46,13 +46,13 @@ openmeteo-server/
 
 ```
 cmd/
-├── alerts/
-│   └── main.go         Menjalankan bagian Alerts saja. Sama dengan MODE=alerts.
-├── collector/
-│   └── main.go         Menjalankan bagian Collector saja. Sama dengan MODE=collector.
 ├── ports-import/
 │   └── main.go         Impor pelabuhan Indonesia ke database secara manual. Aman diulang.
 │                       Database harus sudah punya tabel (nyalakan server dulu sekali).
+├── positions-backfill/
+│   └── main.go         Isi collection.positions dari data kapal yang sudah tersimpan. Aman diulang.
+├── voyage-backfill/
+│   └── main.go         Isi voyage dari collection.positions. Jalankan setelah positions-backfill.
 └── tiles-seed/
     └── main.go         Unduh gambar peta laut lebih awal untuk satu area dan zoom,
                         supaya nanti peta cepat dibuka.
@@ -131,6 +131,7 @@ handlers/
 │                         Tabel: geofences (zona milik tiap pelabuhan)
 │
 ├── eta.go              Perkiraan kapal tiba.
+├── voyages.go          Daftar perjalanan, dan konfirmasi jetty.
 │                         GET /eta                           rute, jarak, waktu tiba
 │                         GET /eta/ports?q=                  cari pelabuhan tujuan
 │
@@ -210,7 +211,7 @@ internal/
 │   └── config_test.go          Test pemilihan port tiap service.
 │
 ├── sched/
-│   └── sched.go                Penjadwal "jalankan tiap X menit". Tidak menumpuk kalau yang
+│   └── sched.go                Penjadwal "jalankan tiap X menit" dan "tiap hari jam X". Tidak menumpuk kalau yang
 │                               lama belum selesai, dan error parah tidak mematikan server.
 │
 └── geo/                        Matematika peta.
@@ -225,12 +226,34 @@ internal/
 
 ```
 internal/
+├── positions/                  Posisi kapal yang rapi, dibuat dari ramus_readings.
+│   ├── parse.go                Baca GPS, RPM, dan BBM per nama field.
+│   ├── qc.go                   Cek kualitas: posisi salah, lompat, jam ngaco, GPS beku.
+│   │                           Data ditandai, tidak dihapus.
+│   └── build.go                Simpan hasilnya, plus bangun ulang 8 hari terakhir tiap jam 05.00.
+│                                 Tabel: collection.positions, collection.dead_letters
+├── voyage/                     Potong jejak kapal jadi perjalanan antar pelabuhan.
+│   ├── voyage.go               Tipe data bersama.
+│   ├── detect.go               Aturan tiba dan berangkat (tanpa database).
+│   ├── zones.go                Baca batas pelabuhan.
+│   ├── build.go                Simpan kunjungan, voyage, dan event. Jadwal 5 menit + jam 06.00.
+│   ├── route.go                Rute acuan per pasangan pelabuhan.
+│   ├── features.go             Label dan fitur tiap titik (sisa jarak, cuaca, kecepatan).
+│   └── confirm.go              Jadikan stop tak dikenal sebagai pelabuhan.
+│                                 Tabel: collection.port_calls, voyages, voyage_points, routes,
+│                                 extra_ports, voyage_events
+├── ais/                        Perekam kapal lain (AIS). Mati selama AIS_PROVIDER kosong.
+│   ├── ais.go                  Saring, maksimal 1 posisi/menit per kapal, simpan.
+│   │                             Tabel: collection.ais_positions, collection.ais_vessels
+│   └── stream.go               Sambungan WebSocket format aisstream.
 ├── ramus/                      Semua yang berhubungan dengan data kapal.
 │   ├── client.go               Bicara dengan API RAMUS: token, halaman, error, hitung request.
 │   ├── ingest.go               Ambil data kapal sesuai jadwal (default 10 menit), lanjut dari
 │   │                           data terakhir, jaga kuota, terapkan ganti nama kapal.
 │   │                             Tabel: ramus_assets, ramus_devices, ramus_readings,
 │   │                             ramus_runs, ramus_sync_state, ramus_renames
+│   ├── reconcile.go            Tiap jam 03.00, ambil ulang kemarin dan 7 hari lalu supaya data
+│   │                           yang telat masuk tidak hilang (RAMUS_RECONCILE_DAYS).
 │   ├── weather.go              Hitung cuaca di posisi kapal tiap jam dari 4 titik grid terdekat.
 │   │                             Tabel: baca ramus_readings, isi asset_weather
 │   ├── fencewatch.go           Cek kapal masuk/keluar zona, lalu buat notifikasi.
@@ -484,10 +507,13 @@ docs/
 ├── struktur-file.md            File ini.
 ├── rencana.md                  Rencana ke depan, versi simpel.
 ├── desain-data.md              Rancangan lengkap pengumpulan data.
+├── timescale.md                Panduan pindah database ke TimescaleDB.
 ├── arsitektur.svg              Gambar arsitekturnya.
 ├── deploy.md                   Panduan deploy ke Railway.
 └── sql/
-    └── roles.sql               Membuat user database terpisah per service. Dijalankan manual.
+    ├── roles.sql               Membuat user database terpisah per service. Dijalankan manual.
+    ├── cek-fase2.sql           Cek kelengkapan dan kualitas posisi kapal. Hanya membaca.
+    └── timescale-ramus-readings.sql   Kompresi ramus_readings. Dipakai oleh timescale.md.
 
 scripts/
 └── e2e-split.sh                Test menyeluruh: nyalakan ketiga service dengan RAMUS asli dan

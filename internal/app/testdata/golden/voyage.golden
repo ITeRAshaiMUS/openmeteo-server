@@ -1,0 +1,33 @@
+OK
+Content-Type: application/json
+
+{
+  "arrive_ts": "2026-11-19T13:00:00.000Z",
+  "asset_id": "a1",
+  "asset_name": "KM Satu",
+  "depart_ts": "2026-11-19T06:00:00.500Z",
+  "distance_nm": 68.3,
+  "duration_min": 420,
+  "from": {
+    "call_id": 2,
+    "kind": "port",
+    "lat": -6.71,
+    "lon": 108.57,
+    "port_key": "gfw:IDN:CIREBON::0",
+    "port_name": "Cirebon"
+  },
+  "id": 2,
+  "max_gap_min": 30,
+  "queue_min": null,
+  "status": "arrived",
+  "to": {
+    "call_id": 3,
+    "kind": "unknown",
+    "lat": -6.3,
+    "lon": 107.5,
+    "port_key": null,
+    "port_name": null
+  },
+  "unusable_reason": "unknown_port",
+  "usable": false
+}

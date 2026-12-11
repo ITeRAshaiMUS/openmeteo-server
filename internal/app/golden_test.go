@@ -77,6 +77,15 @@ var goldenCases = []struct {
 	{"ship_alerts", "/api/ship-alerts?status=all", []string{"lastSync", "lastError"}},
 	{"ship_alerts_firing_mine", "/api/ship-alerts?mine=1", []string{"lastSync", "lastError"}},
 	{"ship_alerts_facets", "/api/ship-alerts/facets", nil},
+	{"voyages", "/api/voyages", nil},
+	{"voyages_filtered", "/api/voyages?asset=a1&from=2026-11-18&to=2026-11-19&status=arrived", nil},
+	{"voyages_bad", "/api/voyages?from=nope", nil},
+	{"voyage", "/api/voyages/2", nil},
+	{"voyage_underway", "/api/voyages/3", nil},
+	{"voyage_missing", "/api/voyages/99", nil},
+	{"voyage_points", "/api/voyages/1/points", nil},
+	{"voyage_points_missing", "/api/voyages/99/points", nil},
+	{"voyage_stops", "/api/voyages/stops", nil},
 	{"notification_rules", "/api/notifications/rules", nil},
 }
 

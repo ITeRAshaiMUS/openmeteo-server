@@ -467,6 +467,8 @@ func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 			conn.Conn().Close(context.Background()) // drop the session so the lock is released
 		}
 	}()
-	_, err = conn.Exec(ctx, schema)
-	return err
+	if _, err = conn.Exec(ctx, schema); err != nil {
+		return err
+	}
+	return migrateCollection(ctx, conn.Conn())
 }

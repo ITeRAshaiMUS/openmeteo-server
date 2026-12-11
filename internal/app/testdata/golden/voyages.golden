@@ -1,0 +1,111 @@
+OK
+Content-Type: application/json
+
+[
+  {
+    "arrive_ts": null,
+    "asset_id": "a1",
+    "asset_name": "KM Satu",
+    "depart_ts": "2026-11-20T00:00:00.000Z",
+    "distance_nm": 40.1,
+    "duration_min": null,
+    "from": {
+      "call_id": 3,
+      "kind": "unknown",
+      "lat": -6.3,
+      "lon": 107.5,
+      "port_key": null,
+      "port_name": null
+    },
+    "id": 3,
+    "max_gap_min": 10,
+    "queue_min": null,
+    "status": "underway",
+    "to": null,
+    "unusable_reason": null,
+    "usable": false
+  },
+  {
+    "arrive_ts": "2026-11-19T13:00:00.000Z",
+    "asset_id": "a1",
+    "asset_name": "KM Satu",
+    "depart_ts": "2026-11-19T06:00:00.500Z",
+    "distance_nm": 68.3,
+    "duration_min": 420,
+    "from": {
+      "call_id": 2,
+      "kind": "port",
+      "lat": -6.71,
+      "lon": 108.57,
+      "port_key": "gfw:IDN:CIREBON::0",
+      "port_name": "Cirebon"
+    },
+    "id": 2,
+    "max_gap_min": 30,
+    "queue_min": null,
+    "status": "arrived",
+    "to": {
+      "call_id": 3,
+      "kind": "unknown",
+      "lat": -6.3,
+      "lon": 107.5,
+      "port_key": null,
+      "port_name": null
+    },
+    "unusable_reason": "unknown_port",
+    "usable": false
+  },
+  {
+    "arrive_ts": "2026-11-18T12:00:00.000Z",
+    "asset_id": "a1",
+    "asset_name": "KM Satu",
+    "depart_ts": "2026-11-18T00:00:00.000Z",
+    "distance_nm": 112.3,
+    "duration_min": 720,
+    "from": {
+      "call_id": 1,
+      "kind": "port",
+      "lat": -6.1,
+      "lon": 106.88,
+      "port_key": "gfw:IDN:TANJUNG PRIOK::0",
+      "port_name": "Tanjung Priok"
+    },
+    "id": 1,
+    "max_gap_min": 12.5,
+    "queue_min": 165,
+    "status": "arrived",
+    "to": {
+      "call_id": 2,
+      "kind": "port",
+      "lat": -6.71,
+      "lon": 108.57,
+      "port_key": "gfw:IDN:CIREBON::0",
+      "port_name": "Cirebon"
+    },
+    "unusable_reason": null,
+    "usable": true
+  },
+  {
+    "arrive_ts": null,
+    "asset_id": "a2",
+    "asset_name": "TB Dua Baru",
+    "depart_ts": "2026-10-02T00:00:00.000Z",
+    "distance_nm": null,
+    "duration_min": null,
+    "from": {
+      "call_id": 4,
+      "kind": "anchorage",
+      "lat": -6,
+      "lon": 106.9,
+      "port_key": "gfw:IDN:PRIOK ANCH::0",
+      "port_name": "Priok Anchorage"
+    },
+    "id": 4,
+    "max_gap_min": 5000,
+    "queue_min": null,
+    "status": "abandoned",
+    "to": null,
+    "unusable_reason": null,
+    "usable": false
+  }
+]

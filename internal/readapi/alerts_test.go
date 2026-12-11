@@ -45,6 +45,12 @@ func (f *alertFake) GPSFixes(_ context.Context, id string, since *time.Time) ([]
 	return []readstore.GPSFix{{Time: time.Date(2026, 12, 10, 9, 0, 0, 123456000, time.UTC), Lat: &lat}}, f.err
 }
 
+func (f *alertFake) VoyageEvents(_ context.Context, since time.Time) ([]readstore.VoyageEvent, error) {
+	f.since = &since
+	return []readstore.VoyageEvent{{ID: 1, Kind: "departed", VoyageID: 7, AssetID: "a1", AssetName: "KM Satu",
+		Ts: time.Date(2026, 12, 10, 9, 0, 0, 123456000, time.UTC)}}, f.err
+}
+
 func TestWeatherPeaks(t *testing.T) {
 	f := &alertFake{}
 	code, body := get(t, f, "/read/weather/peaks?location=3&location=1,2&metric=wind_speed_10m&op=%3E%3D&threshold=40&from=2026-12-10T07:00:00Z&to=2026-12-11T07:42:00.5Z")

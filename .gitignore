@@ -2,6 +2,8 @@
 # Build output
 /server
 /ports-import
+/positions-backfill
+/voyage-backfill
 *.test
 *.out
 

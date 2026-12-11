@@ -515,6 +515,9 @@ func storeSeries(ctx context.Context, db *pgxpool.Pool, t SeriesType, o *outMap)
 			return err
 		}
 	}
+	if err := storeSnapshots(ctx, db, t, o, time.Now()); err != nil {
+		log.Printf("[field] weather snapshot (%s): %v", t, err) // the map data itself is stored
+	}
 	return nil
 }
 

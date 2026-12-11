@@ -3,7 +3,9 @@
 TRUNCATE locations, weather_readings, collection_runs, field_points, tide_sea_points, tide_series,
   geofences, ship_alerts, asset_fence_state, notifications, alert_rules, notify_seen,
   ramus_assets, ramus_devices, ramus_readings, ramus_sync_state, asset_weather, ramus_renames,
-  ramus_runs, ports, wpi_ports, port_imports, cap_alerts, cap_feeds RESTART IDENTITY CASCADE;
+  ramus_runs, ports, wpi_ports, port_imports, cap_alerts, cap_feeds,
+  collection.port_calls, collection.voyages, collection.voyage_points, collection.routes, collection.extra_ports,
+  collection.voyage_events RESTART IDENTITY CASCADE;
 
 INSERT INTO locations (id, name, country, admin1, latitude, longitude, timezone, created_at) VALUES
   (1, 'Jakarta', 'Indonesia', 'DKI Jakarta', -6.2, 106.8, 'Asia/Jakarta', '2026-11-01T00:00:00Z'),
@@ -134,3 +136,26 @@ INSERT INTO alert_rules (id, name, metric, op, threshold, location_id, hours_ahe
   (5, 'Gone ship', 'wave_height', '>=', 2.5, NULL, 12, true, '2026-11-05T00:00:00Z', 'assets', NULL, 'gone'),
   (6, 'All ships', 'wind_speed_10m', '>=', 30, NULL, 12, true, '2026-11-06T00:00:00Z', 'assets', NULL, NULL);
 SELECT setval('alert_rules_id_seq', 6);
+
+-- Voyages. a1: Tanjung Priok → Cirebon (through an anchorage, so with a queue) → an unknown jetty →
+-- underway. a2: abandoned.
+INSERT INTO collection.port_calls (id, asset_id, kind, port_key, port_name, lat, lon, entered_ts, arrived_ts,
+  anchored_ts, berthed_ts, departed_ts) OVERRIDING SYSTEM VALUE VALUES
+  (1, 'a1', 'port', 'gfw:IDN:TANJUNG PRIOK::0', 'Tanjung Priok', -6.1, 106.88, '2026-11-17T01:00:00Z', '2026-11-17T02:00:00Z', NULL, '2026-11-17T02:00:00Z', '2026-11-18T00:00:00Z'),
+  (2, 'a1', 'port', 'gfw:IDN:CIREBON::0', 'Cirebon', -6.71, 108.57, '2026-11-18T11:30:00Z', '2026-11-18T12:00:00Z', '2026-11-18T12:00:00Z', '2026-11-18T14:45:00Z', '2026-11-19T06:00:00.5Z'),
+  (3, 'a1', 'unknown', NULL, NULL, -6.3, 107.5, '2026-11-19T13:00:00Z', '2026-11-19T13:00:00Z', NULL, NULL, '2026-11-20T00:00:00Z'),
+  (4, 'a2', 'anchorage', 'gfw:IDN:PRIOK ANCH::0', 'Priok Anchorage', -6.0, 106.9, '2026-10-01T00:00:00Z', '2026-10-01T00:30:00Z', '2026-10-01T00:30:00Z', NULL, '2026-10-02T00:00:00Z'),
+  (5, 'a3', 'unknown', NULL, NULL, -5.1, 105.2, '2026-11-20T02:00:00Z', '2026-11-20T02:00:00Z', NULL, NULL, NULL);
+INSERT INTO collection.voyages (id, asset_id, from_call_id, to_call_id, depart_ts, arrive_ts, distance_nm, status,
+  max_gap_min, usable, unusable_reason) OVERRIDING SYSTEM VALUE VALUES
+  (1, 'a1', 1, 2, '2026-11-18T00:00:00Z', '2026-11-18T12:00:00Z', 112.3, 'arrived', 12.5, true, NULL),
+  (2, 'a1', 2, 3, '2026-11-19T06:00:00.5Z', '2026-11-19T13:00:00Z', 68.27, 'arrived', 30, false, 'unknown_port'),
+  (3, 'a1', 3, NULL, '2026-11-20T00:00:00Z', NULL, 40.1, 'underway', 10, false, NULL),
+  (4, 'a2', 4, NULL, '2026-10-02T00:00:00Z', NULL, NULL, 'abandoned', 5000, false, NULL);
+INSERT INTO collection.voyage_points (voyage_id, ts, dist_to_go_nm, time_to_go_min, features) VALUES
+  (1, '2026-11-18T06:00:00Z', 55.555, 360, '{"sog_15m": 9.4, "wind_head_kn": -3.2, "local_hour": 13}'),
+  (1, '2026-11-18T00:10:00Z', 110.25, 710, '{"sog_15m": 4.1, "wind_head_kn": null, "local_hour": 7}'),
+  (1, '2026-11-18T11:50:00Z', NULL, 10, '{}');
+INSERT INTO collection.voyage_events (id, kind, asset_id, voyage_id, ts) OVERRIDING SYSTEM VALUE VALUES
+  (1, 'departed', 'a1', 1, '2026-11-18T00:00:00Z'), (2, 'arrived', 'a1', 1, '2026-11-18T12:00:00Z'),
+  (3, 'departed', 'a1', 2, '2026-11-19T06:00:00.5Z'), (4, 'gap', 'a1', 2, '2026-11-19T08:00:00Z');
