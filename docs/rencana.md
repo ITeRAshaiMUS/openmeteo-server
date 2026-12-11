@@ -1,6 +1,6 @@
 # Mentari — penjelasan simpel: sekarang di mana, ke depan ke mana
 
-_10 Des 2026 · ringkasan dari [desain-data.md](desain-data.md)_
+_11 Des 2026 · ringkasan dari [desain-data.md](desain-data.md)_
 
 ## 1. Project ini apa (1 kalimat)
 
@@ -29,8 +29,8 @@ Jadi project dipecah jadi 3 bagian:
 | -------------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------- |
 | 1. Pisah             | Pecah 1 program jadi 3 (collector, alerts, backend)                                                        | Kode selesai, deploy belum |
 | 2. Simpan rapi       | Database TimescaleDB, data kapal disimpan selamanya + dibersihkan, mulai rekam AIS (kapal lain)            | Kode selesai, deploy belum |
-| 3. Voyage            | Otomatis potong data jadi "perjalanan" pelabuhan A → B, tiap titik diberi label "berapa menit lagi sampai" | **Kode selesai** ← kamu di sini |
-| 4. ETA belajar       | Kecepatan rata-rata per rute + cuaca, tambah waktu antri pelabuhan                                         | Belum                             |
+| 3. Voyage            | Otomatis potong data jadi "perjalanan" pelabuhan A → B, tiap titik diberi label "berapa menit lagi sampai" | Kode selesai                      |
+| 4. ETA belajar       | Kecepatan rata-rata per rute + cuaca, tambah waktu antri pelabuhan                                         | **Kode selesai** ← kamu di sini |
 | 5. Real-time + model | Data kapal tiap menit (MQTT), model ML, pindah ke server V5 Singapura                                      | Belum                             |
 
 ## 5. Posisi sekarang (Fase 1, branch `phase1-split`)
@@ -84,6 +84,30 @@ Belum:
 - Konfirmasi jetty yang sering disinggahi (Morowali, Batulicin, dll).
 - Cocokkan beberapa voyage dengan perjalanan nyata.
 - Voyage dari AIS (menunggu provider), dan arus laut (belum dikumpulkan).
+
+## 6c. Fase 4 (kode di branch `phase4`)
+
+Sudah jadi di kode:
+
+- Kecepatan belajar (`internal/etalearn`): kecepatan nyata sepanjang rute per rute + kapal + kondisi ombak/angin,
+  dari potongan 30 menit voyage lama. Disimpan di `collection.eta_speeds`, dibangun ulang tiap malam.
+  Level dipakai dari yang paling spesifik, minimal 3 voyage; kalau tidak ada, ETA lama tetap dipakai.
+- Waktu antri pelabuhan (masuk zona → sandar) per pelabuhan dan kapal: `collection.port_waits`.
+- Rencana voyage (kapal mau ke mana): `GET/POST /voyage-plans`, `DELETE /voyage-plans/{id}`, tabel `collection.voyage_plans`.
+  Satu-satunya yang ditulis backend, lewat collector.
+- Tiap ETA (baseline, belajar, AIS) disimpan ke `collection.eta_predictions`, dinilai setelah kapal tiba.
+  Jadwalnya `ETA_LEARN_INTERVAL_MINUTES` (default 10 menit, 0 = mati).
+- `GET /eta` dapat blok `learned` (ETA belajar + rentang cepat/lambat + antri); `GET /eta/accuracy` = error tiap model.
+- `cmd/eta-eval`: uji di voyage lama (tiap voyage ditebak dari voyage lain), bandingkan error ETA lama vs belajar
+  per jarak waktu dan per rute.
+- Cek SQL: `docs/sql/cek-fase4.sql`.
+
+Belum:
+
+- Jalankan `voyage-backfill` lalu `eta-eval` di produksi; pastikan MAE belajar < baseline. Cek dengan `docs/sql/cek-fase4.sql`.
+- Isi rencana voyage untuk perjalanan nyata.
+- Antrean pelabuhan dari AIS dan pembanding ETA dari AIS: menunggu provider AIS dan `collection.vessel_links` terisi.
+- Model ML dengan p10/p90: Fase 5.
 
 ## 7. Alur data: dulu, sekarang, nanti
 
@@ -207,7 +231,7 @@ AIS (kapal lain) jalan di jalur sama tapi tabel sendiri (`ais_positions`, `ais_v
 | Cuaca              | grid + cuaca di kapal  | sama                             | `weather_snapshots` per jam, jadi fitur ETA                          |
 | Backend ambil data | SQL langsung           | Read API `/read/...`             | Read API + role DB read-only                                         |
 | Alert              | di program yang sama   | service Alerts                   | service Alerts, dapat event voyage                                   |
-| ETA                | jarak ÷ kecepatan      | sama                             | belajar dari voyage lama + cuaca + antrean, ada p10/p90              |
+| ETA                | jarak ÷ kecepatan      | + belajar per rute, cuaca, antri | model ML (Fase 5), ada p10/p90                                       |
 
 Gambar resmi arsitektur: [arsitektur.svg](arsitektur.svg).
 

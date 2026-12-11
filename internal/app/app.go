@@ -24,6 +24,7 @@ import (
 	"openmeteo-server/internal/collectapi"
 	"openmeteo-server/internal/collector"
 	"openmeteo-server/internal/config"
+	"openmeteo-server/internal/etalearn"
 	"openmeteo-server/internal/field"
 	"openmeteo-server/internal/geofence"
 	"openmeteo-server/internal/notify"
@@ -271,6 +272,7 @@ func startCollectorJobs(ctx context.Context, db *pgxpool.Pool, cfg *config.Confi
 	ramus.StartReconcileScheduler(ctx, db)
 	positions.StartScheduler(ctx, db)
 	voyage.StartScheduler(ctx, db)
+	etalearn.StartScheduler(ctx, db)
 	ais.Start(ctx, db, cfg.AIS)
 	go func() {
 		if err := ports.ImportPortsIfEmpty(ctx, db); err != nil {

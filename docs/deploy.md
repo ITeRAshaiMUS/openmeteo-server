@@ -68,6 +68,7 @@ Tidak perlu `RAMUS_API_TOKEN` di backend. Hapus variable scheduler lama (RAMUS__
 | `ALERTS_URL`                                                                    | `http://${{alerts.RAILWAY_PRIVATE_DOMAIN}}:${{alerts.PORT}}` (webhook ramus-ingested) |
 | `RAMUS_API_TOKEN`, `RAMUS_*`                                                    | salin dari service prod sekarang                                                      |
 | `COLLECT_INTERVAL_MINUTES`, `FIELD_COLLECT_INTERVAL_MINUTES`, `ASSET_WEATHER_*` | opsional, salin bila di-set di prod                                                   |
+| `ETA_LEARN_INTERVAL_MINUTES`                                                    | opsional, default `10`: ETA belajar disimpan dan dinilai tiap N menit; `0` = mati     |
 
 **alerts**
 

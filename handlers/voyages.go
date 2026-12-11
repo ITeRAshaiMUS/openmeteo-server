@@ -36,10 +36,12 @@ func newVoyageAPI(db *pgxpool.Pool) *voyageAPI {
 	return &voyageAPI{db: db, confirm: voyage.ConfirmStop}
 }
 
-// RegisterVoyages registers the /voyages routes on mux. Confirming a stop rebuilds voyages, so with
-// MODE=backend it runs on the collector.
+// RegisterVoyages registers the /voyages and /voyage-plans (voyageplans.go) routes on mux.
+// Confirming a stop rebuilds voyages, so with MODE=backend it runs on the collector, as do the
+// voyage plans.
 func RegisterVoyages(mux *http.ServeMux, db *pgxpool.Pool) {
 	newVoyageAPI(db).register(mux)
+	newVoyagePlanAPI(db).register(mux)
 }
 
 func (a *voyageAPI) register(mux *http.ServeMux) {
